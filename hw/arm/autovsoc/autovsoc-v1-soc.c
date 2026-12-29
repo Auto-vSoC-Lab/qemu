@@ -18,6 +18,7 @@
 #include "system/runstate.h"
 #include "system/system.h"
 #include "hw/char/pl011.h"
+#include "hw/dma/pl080.h"
 #include "hw/misc/autovsoc-mailbox.h"
 #include "hw/misc/autovsoc-sysctrl.h"
 #include "qom/object.h"
@@ -56,6 +57,9 @@ static void autovsoc_v1_soc_reset_domain(AutoVSocV1State *s,
         }
         device_cold_reset(DEVICE(&s->dsu.gic));
         device_cold_reset(DEVICE(&s->uart0));
+        if (s->dma) {
+            device_cold_reset(s->dma);
+        }
         break;
     case AUTOVSOC_RESET_SAFETY:
         for (i = 0; i < AUTOVSOC_V1_NUM_R52_CPUS; i++) {
@@ -164,6 +168,19 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
                               qemu_allocate_irq(autovsoc_v1_soc_reset_line,
                                                 s, i));
     }
+
+    s->dma = qdev_new(TYPE_PL080);
+    object_property_add_child(OBJECT(s), "dma0", OBJECT(s->dma));
+    object_property_set_link(OBJECT(s->dma), "downstream", OBJECT(sysmem),
+                             &error_abort);
+    if (!sysbus_realize(SYS_BUS_DEVICE(s->dma), &local_err)) {
+        error_propagate(errp, local_err);
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(s->dma), 0, AUTOVSOC_V1_DMA_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(s->dma), 0,
+                       autovsoc_dsu120ae_spi_irq(&s->dsu,
+                                                 AUTOVSOC_V1_AP_SPI_DMA));
 
     qdev_prop_set_chr(DEVICE(&s->uart0), "chardev", serial_hd(0));
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->uart0), &local_err)) {

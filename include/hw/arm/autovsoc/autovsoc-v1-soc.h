@@ -34,6 +34,7 @@ struct AutoVSocV1State {
     PL011State uart1;
     AutoVSocV1Mailbox mailbox;
     AutoVSocV1Sysctrl sysctrl;
+    DeviceState *dma;
 };
 
 #endif /* HW_ARM_AUTOVSOC_V1_SOC_H */

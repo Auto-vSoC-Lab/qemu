@@ -115,6 +115,7 @@ config AUTOVSOC_V1_REF
     depends on TCG && AARCH64
     select ARM_GIC
     select PL011 # UART
+    select PL080 # DMA
 
 config NETDUINO2
     bool

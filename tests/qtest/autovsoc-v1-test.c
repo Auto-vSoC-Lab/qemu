@@ -380,6 +380,37 @@ static void test_reset_domains(void)
     qtest_quit(qts);
 }
 
+static void test_dma(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    const uintptr_t dma = 0x21000000;
+    uint32_t pat[16];
+    unsigned int i;
+
+    for (i = 0; i < 16; i++) {
+        pat[i] = 0x11110000u + i;
+        qtest_writel(qts, AUTOVSOC_DRAM_BASE + 0x1000 + i * 4, pat[i]);
+        qtest_writel(qts, AUTOVSOC_APP_SRAM_BASE + 0x2000 + i * 4, 0);
+    }
+
+    qtest_writel(qts, dma + 0x30, 0x1);          /* enable DMAC */
+    qtest_writel(qts, dma + 0x100, 0x80001000);  /* SrcAddr */
+    qtest_writel(qts, dma + 0x104, 0x01002000);  /* DestAddr */
+    qtest_writel(qts, dma + 0x108, 0);           /* LLI */
+    qtest_writel(qts, dma + 0x10c,
+                 0x80000000u | (2u << 18) | (2u << 21) | 0x0c000000u | 16);
+    qtest_writel(qts, dma + 0x110, 0x8001);      /* E | ITC */
+
+    for (i = 0; i < 16; i++) {
+        g_assert_cmphex(qtest_readl(qts, AUTOVSOC_APP_SRAM_BASE +
+                                    0x2000 + i * 4), ==, pat[i]);
+    }
+    g_assert_true(qtest_readl(qts, AUTOVSOC_AP_GICD_BASE +
+                              GICD_ISPENDR + 4) & (1u << 6));
+
+    qtest_quit(qts);
+}
+
 static void wait_for_byte(QTestState *qts, uint64_t addr, uint8_t expected)
 {
     unsigned int i;
@@ -483,6 +514,7 @@ int main(int argc, char **argv)
     qtest_add_func("autovsoc-v1/gic-topology", test_gic_topology);
     qtest_add_func("autovsoc-v1/mailbox", test_mailbox);
     qtest_add_func("autovsoc-v1/reset-domains", test_reset_domains);
+    qtest_add_func("autovsoc-v1/dma", test_dma);
     /* firewall check lives in cpu-probe (APP probe reads denied sec SRAM) */
 
     return g_test_run();
