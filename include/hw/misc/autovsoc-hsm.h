@@ -71,4 +71,8 @@ struct AutoVSocHsmState {
     bool key_valid[AUTOVSOC_HSM_NUM_KEY_SLOTS];
 };
 
+int autovsoc_hsm_boot_hmac(AutoVSocHsmState *s, unsigned int slot,
+                           const uint8_t *msg, size_t len,
+                           uint8_t out[32]);
+
 #endif /* HW_MISC_AUTOVSOC_HSM_H */

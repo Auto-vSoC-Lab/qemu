@@ -109,6 +109,16 @@ static int hsm_hmac_sha256(const uint8_t *key, size_t klen,
     return 0;
 }
 
+int autovsoc_hsm_boot_hmac(AutoVSocHsmState *s, unsigned int slot,
+                           const uint8_t *msg, size_t len,
+                           uint8_t out[32])
+{
+    if (slot >= AUTOVSOC_HSM_NUM_KEY_SLOTS || !s->key_valid[slot]) {
+        return -1;
+    }
+    return hsm_hmac_sha256(s->keys[slot], s->key_len[slot], msg, len, out);
+}
+
 static int hsm_aes_ctr(const uint8_t *key, int bits, const uint8_t *in,
                        uint8_t *out, uint32_t len, const uint8_t iv[16])
 {

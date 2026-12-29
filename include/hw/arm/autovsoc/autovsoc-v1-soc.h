@@ -18,6 +18,7 @@
 #include "hw/misc/autovsoc-trng.h"
 #include "hw/misc/autovsoc-secdebug.h"
 #include "hw/misc/autovsoc-hsm.h"
+#include "hw/misc/autovsoc-bootctrl.h"
 #include "qom/object.h"
 
 #define TYPE_AUTOVSOC_V1_SOC "autovsoc-v1-soc"
@@ -42,6 +43,7 @@ struct AutoVSocV1State {
     AutoVSocTrngState trng;
     AutoVSocSecdebugState secdebug;
     AutoVSocHsmState hsm;
+    AutoVSocBootctrlState bootctrl;
     DeviceState *dma;
 };
 

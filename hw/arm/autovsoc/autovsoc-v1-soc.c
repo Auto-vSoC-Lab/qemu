@@ -25,6 +25,8 @@
 #include "hw/misc/autovsoc-trng.h"
 #include "hw/misc/autovsoc-secdebug.h"
 #include "hw/misc/autovsoc-hsm.h"
+#include "hw/misc/autovsoc-bootctrl.h"
+#include "hw/core/split-irq.h"
 #include "hw/i2c/designware_i2c.h"
 #include "hw/net/lan9118.h"
 #include "hw/net/xlnx-versal-canfd.h"
@@ -59,6 +61,8 @@ static void autovsoc_v1_soc_init(Object *obj)
     object_initialize_child(obj, "secdebug", &s->secdebug,
                             TYPE_AUTOVSOC_SECDEBUG);
     object_initialize_child(obj, "hsm", &s->hsm, TYPE_AUTOVSOC_HSM);
+    object_initialize_child(obj, "bootctrl", &s->bootctrl,
+                            TYPE_AUTOVSOC_V1_BOOTCTRL);
 }
 
 static void autovsoc_v1_soc_reset_domain(AutoVSocV1State *s,
@@ -91,8 +95,12 @@ static void autovsoc_v1_soc_reset_domain(AutoVSocV1State *s,
     case AUTOVSOC_RESET_SEC:
         cpu_reset(CPU(autovsoc_m85_domain_cpu(&s->sec)));
         device_cold_reset(DEVICE(&s->sec.armv7m.nvic));
+        device_cold_reset(DEVICE(&s->hsm));
+        device_cold_reset(DEVICE(&s->trng));
+        device_cold_reset(DEVICE(&s->secdebug));
         break;
     case AUTOVSOC_RESET_SEC_ENG:
+        device_cold_reset(DEVICE(&s->hsm));
         break;
     case AUTOVSOC_RESET_SYSTEM:
         qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
@@ -325,9 +333,55 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
     sysbus_connect_irq(SYS_BUS_DEVICE(&s->hsm), AUTOVSOC_HSM_IRQ_ERR,
                        autovsoc_m85_domain_irq(&s->sec,
                                                AUTOVSOC_V1_NVIC_SEC_HSM_ERR));
-    sysbus_connect_irq(SYS_BUS_DEVICE(&s->hsm), AUTOVSOC_HSM_IRQ_ALERT,
-                       autovsoc_m85_domain_irq(&s->sec,
-                                               AUTOVSOC_V1_NVIC_SEC_ALERT));
+    {
+        DeviceState *split = qdev_new(TYPE_SPLIT_IRQ);
+        DeviceState *bsplit = qdev_new(TYPE_SPLIT_IRQ);
+
+        object_property_add_child(OBJECT(s), "hsm-alert-split", OBJECT(split));
+        qdev_prop_set_uint32(split, "num-lines", 4);
+        if (!qdev_realize(split, NULL, &local_err)) {
+            error_propagate(errp, local_err);
+            return;
+        }
+        sysbus_connect_irq(SYS_BUS_DEVICE(&s->hsm), AUTOVSOC_HSM_IRQ_ALERT,
+                           qdev_get_gpio_in(split, 0));
+        qdev_connect_gpio_out(split, 0,
+                              autovsoc_m85_domain_irq(&s->sec,
+                                                      AUTOVSOC_V1_NVIC_SEC_ALERT));
+        qdev_connect_gpio_out(split, 1,
+                              autovsoc_m85_domain_irq(&s->scp,
+                                                      AUTOVSOC_V1_NVIC_SCP_SEC_ALERT));
+        qdev_connect_gpio_out(split, 2,
+                              autovsoc_safety_island_spi_irq(&s->safety,
+                                                             AUTOVSOC_V1_SAFETY_SPI_SEC_ALERT));
+        qdev_connect_gpio_out(split, 3,
+                              autovsoc_dsu120ae_spi_irq(&s->dsu,
+                                                        AUTOVSOC_V1_AP_SPI_SEC_ALERT));
+
+        if (!sysbus_realize(SYS_BUS_DEVICE(&s->bootctrl), &local_err)) {
+            error_propagate(errp, local_err);
+            return;
+        }
+        sysbus_mmio_map(SYS_BUS_DEVICE(&s->bootctrl), 0,
+                        AUTOVSOC_V1_BOOTCTRL_BASE);
+        autovsoc_bootctrl_set_devices(&s->bootctrl, &s->hsm, &s->otp,
+                                      &s->secdebug);
+        object_property_add_child(OBJECT(s), "boot-irq-split",
+                                  OBJECT(bsplit));
+        qdev_prop_set_uint32(bsplit, "num-lines", 2);
+        if (!qdev_realize(bsplit, NULL, &local_err)) {
+            error_propagate(errp, local_err);
+            return;
+        }
+        sysbus_connect_irq(SYS_BUS_DEVICE(&s->bootctrl), 0,
+                           qdev_get_gpio_in(bsplit, 0));
+        qdev_connect_gpio_out(bsplit, 0,
+                              autovsoc_m85_domain_irq(&s->scp,
+                                                      AUTOVSOC_V1_NVIC_SCP_BOOT_RESULT));
+        qdev_connect_gpio_out(bsplit, 1,
+                              autovsoc_m85_domain_irq(&s->sec,
+                                                      AUTOVSOC_V1_NVIC_SEC_BOOTCTRL));
+    }
 
     qdev_prop_set_chr(DEVICE(&s->uart0), "chardev", serial_hd(0));
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->uart0), &local_err)) {
