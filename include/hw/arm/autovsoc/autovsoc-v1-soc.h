@@ -12,6 +12,7 @@
 #include "hw/arm/autovsoc/autovsoc-safety-island.h"
 #include "hw/arm/autovsoc/autovsoc-m85-domain.h"
 #include "hw/char/pl011.h"
+#include "hw/misc/autovsoc-mailbox.h"
 #include "qom/object.h"
 
 #define TYPE_AUTOVSOC_V1_SOC "autovsoc-v1-soc"
@@ -29,6 +30,8 @@ struct AutoVSocV1State {
     MemoryRegion sec_boot_rom;
 
     PL011State uart0;
+    PL011State uart1;
+    AutoVSocV1Mailbox mailbox;
 };
 
 #endif /* HW_ARM_AUTOVSOC_V1_SOC_H */

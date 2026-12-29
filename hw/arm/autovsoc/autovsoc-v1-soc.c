@@ -15,6 +15,7 @@
 #include "system/memory.h"
 #include "system/system.h"
 #include "hw/char/pl011.h"
+#include "hw/misc/autovsoc-mailbox.h"
 #include "qom/object.h"
 
 void autovsoc_cpu_reset(void *opaque)
@@ -32,6 +33,9 @@ static void autovsoc_v1_soc_init(Object *obj)
     object_initialize_child(obj, "scp", &s->scp, TYPE_AUTOVSOC_M85_DOMAIN);
     object_initialize_child(obj, "sec", &s->sec, TYPE_AUTOVSOC_M85_DOMAIN);
     object_initialize_child(obj, "uart0", &s->uart0, TYPE_PL011);
+    object_initialize_child(obj, "uart1", &s->uart1, TYPE_PL011);
+    object_initialize_child(obj, "mailbox", &s->mailbox,
+                            TYPE_AUTOVSOC_V1_MAILBOX);
 }
 
 static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
@@ -88,12 +92,45 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
         return;
     }
 
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->mailbox), &local_err)) {
+        error_propagate(errp, local_err);
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->mailbox), 0,
+                    AUTOVSOC_V1_MAILBOX_BASE);
+
     qdev_prop_set_chr(DEVICE(&s->uart0), "chardev", serial_hd(0));
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->uart0), &local_err)) {
         error_propagate(errp, local_err);
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->uart0), 0, AUTOVSOC_V1_UART0_BASE);
+
+    qdev_prop_set_chr(DEVICE(&s->uart1), "chardev", serial_hd(1));
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->uart1), &local_err)) {
+        error_propagate(errp, local_err);
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->uart1), 0, AUTOVSOC_V1_UART1_BASE);
+
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->uart0), 0,
+                       autovsoc_dsu120ae_spi_irq(&s->dsu,
+                                                 AUTOVSOC_V1_AP_SPI_UART0));
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->uart1), 0,
+                       autovsoc_m85_domain_irq(&s->scp,
+                                               AUTOVSOC_V1_NVIC_SCP_UART1));
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->mailbox), 0,
+                       autovsoc_dsu120ae_spi_irq(&s->dsu,
+                                                 AUTOVSOC_V1_AP_SPI_MBOX));
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->mailbox), 1,
+                       autovsoc_safety_island_spi_irq(&s->safety,
+                                                      AUTOVSOC_V1_SAFETY_SPI_MBOX));
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->mailbox), 2,
+                       autovsoc_m85_domain_irq(&s->scp,
+                                               AUTOVSOC_V1_NVIC_SCP_MBOX));
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->mailbox), 3,
+                       autovsoc_m85_domain_irq(&s->sec,
+                                               AUTOVSOC_V1_NVIC_SEC_MBOX));
 }
 
 static void autovsoc_v1_soc_class_init(ObjectClass *oc, const void *data)

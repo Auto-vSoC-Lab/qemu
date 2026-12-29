@@ -308,6 +308,45 @@ static void test_gic_topology(void)
     qtest_quit(qts);
 }
 
+static void test_mailbox(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    const uintptr_t mb = 0x10010000;
+
+    qtest_writel(qts, mb + 0x10, 0x12345678);
+    g_assert_cmphex(qtest_readl(qts, mb + 0x10), ==, 0x12345678);
+
+    /* Doorbell to AP domain -> AP GIC SPI 13 */
+    qtest_writel(qts, mb + 0x20, 1);
+    g_assert_cmphex(qtest_readl(qts, mb + 0x00), ==, 1);
+    g_assert_true(qtest_readl(qts, AUTOVSOC_AP_GICD_BASE + GICD_ISPENDR + 4) &
+                  (1u << 13));
+    qtest_writel(qts, mb + 0x04, 1);
+    g_assert_cmphex(qtest_readl(qts, mb + 0x00), ==, 0);
+    g_assert_false(qtest_readl(qts, AUTOVSOC_AP_GICD_BASE + GICD_ISPENDR + 4) &
+                   (1u << 13));
+
+    /* Doorbell to Safety Island -> Safety GIC SPI 0 */
+    qtest_writel(qts, mb + 0x20, 2);
+    g_assert_true(qtest_readl(qts, AUTOVSOC_SAFETY_GICD_BASE +
+                              GICD_ISPENDR + 4) & (1u << 0));
+    qtest_writel(qts, mb + 0x04, 2);
+    g_assert_false(qtest_readl(qts, AUTOVSOC_SAFETY_GICD_BASE +
+                               GICD_ISPENDR + 4) & (1u << 0));
+
+    /* UART0 IRQ -> AP GIC SPI 0 */
+    qtest_writel(qts, AUTOVSOC_UART0_BASE + PL011_IMSC, 1u << 5);
+    qtest_writel(qts, AUTOVSOC_UART0_BASE + PL011_CR, 0x301);
+    qtest_writel(qts, AUTOVSOC_UART0_BASE + PL011_DR, 'X');
+    g_assert_true(qtest_readl(qts, AUTOVSOC_AP_GICD_BASE + GICD_ISPENDR + 4) &
+                  (1u << 0));
+    qtest_writel(qts, AUTOVSOC_UART0_BASE + PL011_ICR, 1u << 5);
+    g_assert_false(qtest_readl(qts, AUTOVSOC_AP_GICD_BASE + GICD_ISPENDR + 4) &
+                   (1u << 0));
+
+    qtest_quit(qts);
+}
+
 static void wait_for_byte(QTestState *qts, uint64_t addr, uint8_t expected)
 {
     unsigned int i;
@@ -398,6 +437,7 @@ int main(int argc, char **argv)
     qtest_add_func("autovsoc-v1/uart-mmio", test_uart_mmio);
     qtest_add_func("autovsoc-v1/uart-console", test_uart_console);
     qtest_add_func("autovsoc-v1/gic-topology", test_gic_topology);
+    qtest_add_func("autovsoc-v1/mailbox", test_mailbox);
 
     return g_test_run();
 }
