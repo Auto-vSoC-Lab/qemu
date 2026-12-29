@@ -113,6 +113,7 @@ config AUTOVSOC_V1_REF
     bool
     default y
     depends on TCG && AARCH64
+    select ARM_GIC
     select PL011 # UART
 
 config NETDUINO2

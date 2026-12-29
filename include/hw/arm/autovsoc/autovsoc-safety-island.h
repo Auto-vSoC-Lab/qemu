@@ -9,6 +9,7 @@
 
 #include "hw/core/sysbus.h"
 #include "hw/arm/autovsoc/autovsoc-v1.h"
+#include "hw/intc/arm_gicv3.h"
 #include "target/arm/cpu.h"
 #include "qom/object.h"
 
@@ -19,6 +20,7 @@ struct AutoVSocSafetyIsland {
     SysBusDevice parent_obj;
 
     ARMCPU cpu[AUTOVSOC_V1_NUM_R52_CPUS];
+    GICv3State gic;
     MemoryRegion safety_sram;
     MemoryRegion view;
     MemoryRegion boot_alias;
@@ -27,5 +29,7 @@ struct AutoVSocSafetyIsland {
 
 ARMCPU *autovsoc_safety_island_get_cpu(AutoVSocSafetyIsland *s,
                                        unsigned int index);
+qemu_irq autovsoc_safety_island_spi_irq(AutoVSocSafetyIsland *s,
+                                        unsigned int spi);
 
 #endif /* HW_ARM_AUTOVSOC_SAFETY_ISLAND_H */

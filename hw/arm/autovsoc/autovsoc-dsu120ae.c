@@ -7,10 +7,14 @@
 #include "qemu/osdep.h"
 #include "qapi/error.h"
 #include "hw/core/cpu.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/arm/autovsoc/autovsoc-dsu120ae.h"
+#include "hw/arm/bsa.h"
+#include "hw/intc/arm_gicv3.h"
 #include "system/address-spaces.h"
 #include "system/memory.h"
 #include "system/reset.h"
+#include "qobject/qlist.h"
 #include "qom/object.h"
 
 static void autovsoc_dsu120ae_init(Object *obj)
@@ -23,6 +27,58 @@ static void autovsoc_dsu120ae_init(Object *obj)
 
         object_initialize_child(obj, name, &s->cpu[i],
                                 ARM_CPU_TYPE_NAME("cortex-a720ae"));
+    }
+    object_initialize_child(obj, "gic", &s->gic, TYPE_ARM_GICV3);
+}
+
+static void autovsoc_dsu120ae_init_gic(AutoVSocDsu120ae *s)
+{
+    DeviceState *gicdev = DEVICE(&s->gic);
+    SysBusDevice *gicsbd = SYS_BUS_DEVICE(&s->gic);
+    QList *redist_region_count = qlist_new();
+    unsigned int i;
+
+    qdev_prop_set_uint32(gicdev, "num-cpu", AUTOVSOC_V1_NUM_AP_CPUS);
+    qdev_prop_set_uint32(gicdev, "num-irq",
+                         AUTOVSOC_V1_NUM_SPIS + GIC_INTERNAL);
+    qlist_append_int(redist_region_count, AUTOVSOC_V1_NUM_AP_CPUS);
+    qdev_prop_set_array(gicdev, "redist-region-count", redist_region_count);
+    qdev_prop_set_uint32(gicdev, "first-cpu-index", 0);
+    object_property_set_link(OBJECT(&s->gic), "sysmem",
+                             OBJECT(get_system_memory()), &error_fatal);
+    sysbus_realize(gicsbd, &error_fatal);
+    sysbus_mmio_map(gicsbd, 0, AUTOVSOC_V1_AP_GICD_BASE);
+    sysbus_mmio_map(gicsbd, 1, AUTOVSOC_V1_AP_GICR_BASE);
+
+    for (i = 0; i < AUTOVSOC_V1_NUM_AP_CPUS; i++) {
+        DeviceState *cpudev = DEVICE(&s->cpu[i]);
+        int intidbase = AUTOVSOC_V1_NUM_SPIS + i * GIC_INTERNAL;
+        const int timer_irq[] = {
+            [GTIMER_PHYS] = ARCH_TIMER_NS_EL1_IRQ,
+            [GTIMER_VIRT] = ARCH_TIMER_VIRT_IRQ,
+            [GTIMER_HYP]  = ARCH_TIMER_NS_EL2_IRQ,
+        };
+        int irq;
+
+        for (irq = 0; irq < ARRAY_SIZE(timer_irq); irq++) {
+            qdev_connect_gpio_out(cpudev, irq,
+                                  qdev_get_gpio_in(gicdev,
+                                                   intidbase + timer_irq[irq]));
+        }
+        qdev_connect_gpio_out_named(cpudev, "gicv3-maintenance-interrupt", 0,
+                                    qdev_get_gpio_in(gicdev, intidbase +
+                                                     ARCH_GIC_MAINT_IRQ));
+        qdev_connect_gpio_out_named(cpudev, "pmu-interrupt", 0,
+                                    qdev_get_gpio_in(gicdev, intidbase +
+                                                     VIRTUAL_PMU_IRQ));
+        sysbus_connect_irq(gicsbd, i,
+                           qdev_get_gpio_in(cpudev, ARM_CPU_IRQ));
+        sysbus_connect_irq(gicsbd, i + AUTOVSOC_V1_NUM_AP_CPUS,
+                           qdev_get_gpio_in(cpudev, ARM_CPU_FIQ));
+        sysbus_connect_irq(gicsbd, i + 2 * AUTOVSOC_V1_NUM_AP_CPUS,
+                           qdev_get_gpio_in(cpudev, ARM_CPU_VIRQ));
+        sysbus_connect_irq(gicsbd, i + 3 * AUTOVSOC_V1_NUM_AP_CPUS,
+                           qdev_get_gpio_in(cpudev, ARM_CPU_VFIQ));
     }
 }
 
@@ -61,6 +117,13 @@ static void autovsoc_dsu120ae_realize(DeviceState *dev, Error **errp)
         }
         qemu_register_reset(autovsoc_cpu_reset, cpu);
     }
+    autovsoc_dsu120ae_init_gic(s);
+}
+
+qemu_irq autovsoc_dsu120ae_spi_irq(AutoVSocDsu120ae *s, unsigned int spi)
+{
+    assert(spi < AUTOVSOC_V1_NUM_SPIS);
+    return qdev_get_gpio_in(DEVICE(&s->gic), spi);
 }
 
 ARMCPU *autovsoc_dsu120ae_get_cpu(AutoVSocDsu120ae *s, unsigned int index)

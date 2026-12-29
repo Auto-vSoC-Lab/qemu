@@ -27,6 +27,14 @@
 #define AUTOVSOC_DRAM_BASE          0x80000000
 #define AUTOVSOC_DRAM_SIZE          0x40000000
 #define AUTOVSOC_UART0_BASE         0x20000000
+#define AUTOVSOC_AP_GICD_BASE       0x11000000
+#define AUTOVSOC_AP_GICR_BASE       0x110A0000
+#define AUTOVSOC_SAFETY_GICD_BASE   0x13000000
+#define AUTOVSOC_SAFETY_GICR_BASE   0x130A0000
+#define GICD_TYPER                  0x0004
+#define GICD_ISPENDR                0x0200
+#define GICR_TYPER                  0x0008
+#define GICR_STRIDE                 0x00020000
 
 /* PL011 register offsets */
 #define PL011_DR    0x00
@@ -262,6 +270,44 @@ static void test_uart_console(void)
 #endif
 }
 
+static void check_gic(QTestState *qts, uint64_t gicd, uint64_t gicr,
+                      const uint32_t *aff, unsigned int n)
+{
+    unsigned int i;
+
+    g_assert_cmphex(qtest_readl(qts, gicd + GICD_TYPER) & 0x1f, ==, 2);
+    for (i = 0; i < n; i++) {
+        uint64_t base = gicr + i * GICR_STRIDE;
+        uint32_t lo = qtest_readl(qts, base + GICR_TYPER);
+        uint32_t hi = qtest_readl(qts, base + GICR_TYPER + 4);
+
+        g_assert_cmphex(hi, ==, aff[i]);
+        g_assert_cmphex((lo >> 8) & 0xff, ==, i);
+        g_assert_true(lo & (1u << 24));
+        if (i == n - 1) {
+            g_assert_true(lo & (1u << 4));
+        } else {
+            g_assert_false(lo & (1u << 4));
+        }
+    }
+    qtest_writel(qts, gicd + GICD_ISPENDR + 4, 1);
+    g_assert_true(qtest_readl(qts, gicd + GICD_ISPENDR + 4) & 1);
+}
+
+static void test_gic_topology(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    static const uint32_t ap_aff[] = { 0, 1 };
+    static const uint32_t safety_aff[] = { 2, 3 };
+
+    check_gic(qts, AUTOVSOC_AP_GICD_BASE, AUTOVSOC_AP_GICR_BASE,
+              ap_aff, ARRAY_SIZE(ap_aff));
+    check_gic(qts, AUTOVSOC_SAFETY_GICD_BASE, AUTOVSOC_SAFETY_GICR_BASE,
+              safety_aff, ARRAY_SIZE(safety_aff));
+
+    qtest_quit(qts);
+}
+
 static void wait_for_byte(QTestState *qts, uint64_t addr, uint8_t expected)
 {
     unsigned int i;
@@ -351,6 +397,7 @@ int main(int argc, char **argv)
     qtest_add_func("autovsoc-v1/cpu-probe", test_cpu_probe);
     qtest_add_func("autovsoc-v1/uart-mmio", test_uart_mmio);
     qtest_add_func("autovsoc-v1/uart-console", test_uart_console);
+    qtest_add_func("autovsoc-v1/gic-topology", test_gic_topology);
 
     return g_test_run();
 }
