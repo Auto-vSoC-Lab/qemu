@@ -100,6 +100,15 @@ config MUSCA
     select SPLIT_IRQ
     select UNIMP
 
+config SAIL_R52_REF
+    bool
+    default y
+    depends on TCG && ARM
+    select ARM_GIC
+    select LAN9118
+    select PL011 # UART
+    select XLNX_VERSAL_CANFD
+
 config NETDUINO2
     bool
     default y
@@ -448,6 +457,7 @@ config XLNX_VERSAL
     select XLNX_USB_SUBSYS
     select XLNX_VERSAL_TRNG
     select XLNX_CSU_DMA
+    select XLNX_VERSAL_CANFD
 
 config NPCM7XX
     bool
