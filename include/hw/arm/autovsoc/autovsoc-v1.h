@@ -8,6 +8,8 @@
 #define HW_ARM_AUTOVSOC_V1_H
 
 #include "qemu/units.h"
+#include "hw/core/sysbus.h"
+#include "system/memory.h"
 
 #define AUTOVSOC_V1_NUM_AP_CPUS   2
 #define AUTOVSOC_V1_NUM_R52_CPUS  2
@@ -88,5 +90,7 @@
 #define AUTOVSOC_V1_NVIC_SEC_BOOTCTRL     7
 
 void autovsoc_cpu_reset(void *opaque);
+void autovsoc_view_add_deny(MemoryRegion *view, const char *name,
+                            uint64_t base, uint64_t size);
 
 #endif /* HW_ARM_AUTOVSOC_V1_H */

@@ -104,6 +104,9 @@ static void autovsoc_dsu120ae_realize(DeviceState *dev, Error **errp)
                              "autovsoc-v1.app-boot-alias", &s->app_sram, 0,
                              AUTOVSOC_V1_BOOT_ALIAS_SIZE);
     memory_region_add_subregion_overlap(&s->view, 0, &s->boot_alias, 0);
+    autovsoc_view_add_deny(&s->view, "autovsoc-v1.app-deny-sec-sram",
+                           AUTOVSOC_V1_SEC_SRAM_BASE,
+                           AUTOVSOC_V1_SEC_SRAM_SIZE);
 
     for (i = 0; i < AUTOVSOC_V1_NUM_AP_CPUS; i++) {
         ARMCPU *cpu = &s->cpu[i];

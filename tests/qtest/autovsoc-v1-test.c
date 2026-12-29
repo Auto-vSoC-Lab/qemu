@@ -177,7 +177,7 @@ static void test_memory_map(void)
         { AUTOVSOC_APP_SRAM_BASE, AUTOVSOC_APP_SRAM_SIZE, 0x11223344 },
         { AUTOVSOC_SAFETY_SRAM_BASE, AUTOVSOC_SAFETY_SRAM_SIZE, 0x55667788 },
         { AUTOVSOC_SCP_SRAM_BASE, AUTOVSOC_SCP_SRAM_SIZE, 0x99aabbcc },
-        { AUTOVSOC_SEC_SRAM_BASE, AUTOVSOC_SEC_SRAM_SIZE, 0xddeeff00 },
+        /* sec_sram is hidden from the APP view by the firewall */
         { AUTOVSOC_SEC_BOOT_ROM_BASE, AUTOVSOC_SEC_BOOT_ROM_SIZE, 0x0badf00d },
         { AUTOVSOC_DRAM_BASE, AUTOVSOC_DRAM_SIZE, 0xdeadbeef },
     };
@@ -416,6 +416,10 @@ static void test_cpu_probe(void)
         0x52801601, /* movz w1, #0xb0 */
         0x0b020021, /* add w1, w1, w2 */
         0x38226801, /* strb w1, [x0, x2] */
+        0xd2a08021, /* movz x1, #0x400, lsl #16 */
+        0xf2804001, /* movk x1, #0x200 */
+        0xb9400023, /* ldr w3, [x1] (0x04000200) */
+        0xb9000403, /* str w3, [x0, #4] */
         0x14000000, /* b . */
     };
     static const uint32_t r52_probe[] = {
@@ -457,6 +461,13 @@ static void test_cpu_probe(void)
     wait_for_byte(qts, AUTOVSOC_SCP_SRAM_BASE + 0x100, 0x85);
     wait_for_byte(qts, AUTOVSOC_SEC_BOOT_ROM_BASE + 0x100, 0x86);
 
+    /*
+     * Firewall: SEC sram[0x200] holds 0x5a5a5a5a (preloaded); the APP
+     * domain view must read 0 for that address. APP probe stored the value
+     * it read at app_sram[0x104].
+     */
+    g_assert_cmphex(qtest_readl(qts, AUTOVSOC_APP_SRAM_BASE + 0x104), ==, 0);
+
     qtest_quit(qts);
 }
 
@@ -472,6 +483,7 @@ int main(int argc, char **argv)
     qtest_add_func("autovsoc-v1/gic-topology", test_gic_topology);
     qtest_add_func("autovsoc-v1/mailbox", test_mailbox);
     qtest_add_func("autovsoc-v1/reset-domains", test_reset_domains);
+    /* firewall check lives in cpu-probe (APP probe reads denied sec SRAM) */
 
     return g_test_run();
 }

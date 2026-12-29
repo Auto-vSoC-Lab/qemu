@@ -28,6 +28,7 @@ struct AutoVSocM85Domain {
     uint64_t sram_size;
     uint64_t init_svtor;
     uint32_t num_irq;
+    bool secure;
 };
 
 ARMCPU *autovsoc_m85_domain_cpu(AutoVSocM85Domain *s);

@@ -140,6 +140,7 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
                          AUTOVSOC_V1_SEC_SRAM_SIZE);
     qdev_prop_set_uint64(DEVICE(&s->sec), "init-svtor",
                          AUTOVSOC_V1_SEC_BOOT_ROM_BASE);
+    object_property_set_bool(OBJECT(&s->sec), "secure", true, &error_abort);
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->sec), &local_err)) {
         error_propagate(errp, local_err);
         return;

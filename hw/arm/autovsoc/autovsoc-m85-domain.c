@@ -63,12 +63,26 @@ static void autovsoc_m85_domain_realize(DeviceState *dev, Error **errp)
         stl_le_p(p + 0x04, (uint32_t)(s->sram_base + 0x41));
         stl_le_p(p + 0x40, 0x0000e7fe);
     }
+    if (s->secure) {
+        uint8_t *p = memory_region_get_ram_ptr(&s->sram);
+
+        stl_le_p(p + 0x200, 0x5a5a5a5a);
+    }
 
     /* Per-domain view: whole system memory plus own reset boot alias. */
     memory_region_init(&s->view, OBJECT(s), view_name, UINT64_MAX);
     memory_region_init_alias(&s->sys_alias, OBJECT(s), sys_alias_name,
                              sysmem, 0, UINT64_MAX);
     memory_region_add_subregion_overlap(&s->view, 0, &s->sys_alias, -1);
+    if (!s->secure) {
+        g_autofree char *deny_name =
+            g_strdup_printf("autovsoc-v1.m85-deny-sec-sram-0x%" PRIx64,
+                            s->sram_base);
+
+        autovsoc_view_add_deny(&s->view, deny_name,
+                               AUTOVSOC_V1_SEC_SRAM_BASE,
+                               AUTOVSOC_V1_SEC_SRAM_SIZE);
+    }
     if (s->init_svtor == 0) {
         memory_region_init_alias(&s->sram_alias, OBJECT(s), boot_alias_name,
                                  &s->sram, 0, AUTOVSOC_V1_BOOT_ALIAS_SIZE);
@@ -106,6 +120,7 @@ static const Property autovsoc_m85_domain_properties[] = {
     DEFINE_PROP_UINT64("init-svtor", AutoVSocM85Domain, init_svtor, 0),
     DEFINE_PROP_UINT32("num-irq", AutoVSocM85Domain, num_irq,
                        AUTOVSOC_V1_M85_NUM_IRQ),
+    DEFINE_PROP_BOOL("secure", AutoVSocM85Domain, secure, false),
 };
 
 static void autovsoc_m85_domain_class_init(ObjectClass *oc, const void *data)
