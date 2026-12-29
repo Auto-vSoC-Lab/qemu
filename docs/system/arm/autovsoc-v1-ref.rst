@@ -22,32 +22,32 @@ CPU domains
    * - Application (``dsu``)
      - 2x Cortex-A720AE
      - ``cortex-a720ae-arm-cpu``
-     - mp-affinity 0, 1; separate application SRAM view
+     - mp-affinity 0, 1; GICv3 first-cpu-index 0
    * - Safety Island (``safety``)
      - 2x Cortex-R52
      - ``cortex-r52-arm-cpu``
-     - mp-affinity 2, 3; separate safety SRAM view
+     - mp-affinity 2, 3; GICv3 first-cpu-index 2
    * - System Control (``scp``)
      - 1x Cortex-M85
      - ``cortex-m85-arm-cpu``
-     - own ``TYPE_ARMV7M`` container and NVIC; VTOR 0x0
+     - own ``TYPE_ARMV7M`` container/NVIC; VTOR 0x0
    * - Secure Island (``sec``)
      - 1x Cortex-M85
      - ``cortex-m85-arm-cpu``
-     - own ``TYPE_ARMV7M`` container and NVIC; VTOR 0x04200000
-       (secure boot ROM)
+     - own ``TYPE_ARMV7M`` container/NVIC; VTOR 0x04200000
 
 Each domain has its own CPU ``MemoryRegion`` view: an alias of system memory
 at priority -1 plus a 512 KiB boot alias at address 0 to the domain's SRAM
-(the Secure Island uses its secure boot ROM via VTOR instead). CPUs share
-the system ``AddressSpace``; isolation is functional, not a security
-boundary.
+(the Secure Island boots from its secure boot ROM via VTOR instead). The
+non-SEC views deny the Secure Island SRAM window (functional firewall).
+CPUs share the system ``AddressSpace``; isolation is functional, not a
+security boundary.
 
 Cortex-M85 in QEMU has no PACBTI (``ID_ISAR5`` reports no PACBTI) and no
 TCM model; the TCM window is left unmapped.
 
-Memory map (implemented so far)
--------------------------------
+Memory map
+----------
 
 .. list-table::
    :header-rows: 1
@@ -73,15 +73,92 @@ Memory map (implemented so far)
    * - Secure Boot ROM (RAM-backed)
      - ``0x0420_0000``
      - 512 KiB
-   * - UART0 (PL011)
-     - ``0x2000_0000``
-     - 64 KiB window
+   * - System controller (sysctrl 4K, bootctrl @0x8000)
+     - ``0x1000_0000``
+     - 64 KiB
+   * - Inter-domain mailbox
+     - ``0x1001_0000``
+     - 64 KiB
+   * - AP GICv3 distributor / redistributor
+     - ``0x1100_0000`` / ``0x110A_0000``
+     - 64 KiB / 2x128 KiB
+   * - Safety GICv3 distributor / redistributor
+     - ``0x1300_0000`` / ``0x130A_0000``
+     - 64 KiB / 2x128 KiB
+   * - UART0 / UART1 (PL011)
+     - ``0x2000_0000`` / ``0x2001_0000``
+     - 64 KiB each
+   * - CAN-FD (``xlnx.versal-canfd``)
+     - ``0x2010_0000``
+     - 64 KiB
+   * - Ethernet (``lan9118``)
+     - ``0x2020_0000``
+     - 64 KiB
+   * - I2C0 (``designware-i2c``)
+     - ``0x2030_0000``
+     - 64 KiB
+   * - SPI0 (``pl022``)
+     - ``0x2040_0000``
+     - 64 KiB
+   * - GPIO (``pl061``)
+     - ``0x2050_0000``
+     - 64 KiB
+   * - Timer (``sp804``)
+     - ``0x2060_0000``
+     - 64 KiB
+   * - Watchdog (``sbsa-gwdt``)
+     - ``0x2070_0000``
+     - 64 KiB
+   * - DMA (``pl080``)
+     - ``0x2100_0000``
+     - 64 KiB
+   * - CSI / ISP / LDC / DPU
+     - ``0x2200_0000``..``0x2300_0000``
+     - 64 KiB each
+   * - HSM / OTP / TRNG / secdebug
+     - ``0x2400_0000``..``0x2430_0000``
+     - 64 KiB each
    * - System DRAM
      - ``0x8000_0000``
      - 1 GiB default (``-m``)
 
-The interrupt controllers, mailbox, system controller, peripherals, Secure
-Island devices and video/display blocks are added by the later plan phases.
+Interrupt map
+-------------
+
+* AP GICv3 (first-cpu-index 0, num-irq 96): SPI 0 UART0, 1 CAN-FD, 2 Ethernet,
+  3 I2C, 4 SPI, 5 GPIO, 6 DMA, 7 timer, 8 watchdog, 9 CSI, 10 ISP, 11 LDC,
+  12 DPU, 13 mailbox, 14 HSM status, 15 security alert.
+* Safety GICv3 (first-cpu-index 2, num-irq 96): SPI 0 mailbox, 1 timer,
+  2 watchdog, 3 security alert, 4 HSM status.
+* SCP M85 NVIC: 0 UART1, 1 mailbox, 2 timer, 3 watchdog, 4 security alert,
+  5 boot result, 6 HSM status.
+* SEC M85 NVIC: 0 HSM done, 1 HSM error, 2 security alert, 3 TRNG,
+  4 secure debug, 5 timer, 6 mailbox, 7 boot control.
+* HSM alert is fanned out with ``split-irq`` to AP/Safety/SCP/SEC; boot
+  controller failure IRQ is fanned out to SCP and SEC.
+
+Reset domains
+-------------
+
+``autovsoc-v1-sysctrl`` (``0x1000_0000``) exposes ``DOMAIN_RESET`` W1S bits:
+APP (0), SAFETY (1), SCP (2), SEC (3), SEC_ENGINE (4), SYSTEM (5).
+``SCP_RESET`` does not reset the Secure Island; ``SECURE_RESET`` clears HSM
+volatile state and keys but preserves OTP fuses, lifecycle state and the
+rollback counter; ``SEC_ENGINE`` resets only the HSM engine.
+
+Devices
+-------
+
+* Secure Island: ``autovsoc-hsm`` (SHA-256, HMAC-SHA256, AES-128/256-CTR,
+  AES-CMAC, internal key slots, completion/error/alert IRQs), ``autovsoc-otp``
+  (write-once fuse array), ``autovsoc-trng`` (deterministic seeded test mode),
+  ``autovsoc-secdebug`` (lifecycle OPEN/PROVISIONED/LOCKED/RMA and secure
+  debug policy), ``autovsoc-v1-bootctrl`` (image signature/rollback/lifecycle
+  verification with release mask).
+* Video/display: ``autovsoc-csi`` (two virtual camera sources, deterministic
+  pattern), ``autovsoc-isp`` (pass-through, RGB888->ARGB8888), ``autovsoc-ldc``
+  (identity and radial bilinear correction), ``autovsoc-dpu`` (two planes,
+  RGB888/ARGB8888, QEMU console scanout).
 
 Usage
 -----
@@ -89,11 +166,30 @@ Usage
 .. code-block:: bash
 
    qemu-system-aarch64 -M autovsoc-v1-ref -nographic
+   qemu-system-aarch64 -M autovsoc-v1-ref -S -s -display none   # GDB stub
 
-Known limitations
------------------
+Testing
+-------
 
-* No interrupt controllers, mailbox, system controller, CAN/Ethernet,
-  HSM/OTP/TRNG, or CSI/ISP/LDC/DPU in this phase.
-* No SystemC/TLM co-simulation in v1.
-* No TCM model for Cortex-M85; no NPU; no cycle-accurate timing.
+.. code-block:: bash
+
+   ninja -C build-aarch64
+   meson test -C build-aarch64 --print-errorlogs qtest-aarch64/autovsoc-v1-test
+
+Model fidelity and limitations
+------------------------------
+
+QEMU native: PL011, xlnx.versal-canfd, lan9118, designware-i2c, pl022,
+pl061, sp804, sbsa-gwdt, pl080, arm-gicv3, armv7m/nvic.
+QEMU custom functional: autovsoc domain devices, mailbox, sysctrl, bootctrl,
+HSM, OTP, TRNG, secdebug, CSI, ISP, LDC, DPU.
+
+* No SystemC/TLM co-simulation in v1; all models are QEMU-native functional.
+* No NPU (deferred from v1).
+* No TCM model for Cortex-M85; ``0x0410_0000`` window unmapped.
+* SMMUv3 not enabled (QEMU ``arm-smmuv3`` requires a PCI ``primary-bus``).
+* HSM ECDSA P-256 verification requires a QEMU crypto backend with
+  ``QCryptoAkCipher`` support (e.g. nettle/hogweed or gcrypt); when absent the
+  capability bit is clear and secure boot uses the HMAC-SHA256 profile.
+* No cycle-accurate timing, bandwidth, power, physical PHY or security
+  certification claims.

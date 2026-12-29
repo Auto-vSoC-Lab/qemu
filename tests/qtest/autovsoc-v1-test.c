@@ -1448,6 +1448,185 @@ static void test_dpu(void)
     qtest_quit(qts);
 }
 
+static void test_video_pipeline(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    const uintptr_t csi = 0x22000000, isp = 0x22100000;
+    const uintptr_t ldc = 0x22200000, dpu = 0x23000000;
+    const uint64_t csi_out = 0x80034000;
+    const uint64_t isp_out = 0x80034100;
+    const uint64_t ldc_out = 0x80034200;
+    const char *path = "/tmp/autovsoc-video-pipeline.ppm";
+    uint8_t *pix = NULL;
+    int w = 0, h = 0;
+    unsigned int x, y;
+
+    /* CSI: 8x8 RGB888 pattern */
+    qtest_writel(qts, csi + 0x00, 1);
+    qtest_writel(qts, csi + 0x04, 0);
+    qtest_writel(qts, csi + 0x08, 8);
+    qtest_writel(qts, csi + 0x0c, 8);
+    qtest_writel(qts, csi + 0x10, 0);
+    qtest_writel(qts, csi + 0x14, (uint32_t)csi_out);
+    qtest_writel(qts, csi + 0x18, 24);
+    qtest_writel(qts, csi + 0x24, 3);
+    qtest_writel(qts, csi + 0x1c, 1);
+    g_assert_true(qtest_readl(qts, csi + 0x28) & 1);
+
+    /* ISP pass-through */
+    qtest_writel(qts, isp + 0x00, (uint32_t)csi_out);
+    qtest_writel(qts, isp + 0x04, (uint32_t)isp_out);
+    qtest_writel(qts, isp + 0x08, 8);
+    qtest_writel(qts, isp + 0x0c, 8);
+    qtest_writel(qts, isp + 0x10, 24);
+    qtest_writel(qts, isp + 0x14, 24);
+    qtest_writel(qts, isp + 0x18, 0);
+    qtest_writel(qts, isp + 0x1c, 0);
+    qtest_writel(qts, isp + 0x20, 1);
+    qtest_writel(qts, isp + 0x2c, 3);
+    qtest_writel(qts, isp + 0x24, 1);
+    g_assert_true(qtest_readl(qts, isp + 0x28) & 1);
+
+    /* LDC identity */
+    qtest_writel(qts, ldc + 0x00, (uint32_t)isp_out);
+    qtest_writel(qts, ldc + 0x04, (uint32_t)ldc_out);
+    qtest_writel(qts, ldc + 0x08, 8);
+    qtest_writel(qts, ldc + 0x0c, 8);
+    qtest_writel(qts, ldc + 0x10, 8);
+    qtest_writel(qts, ldc + 0x14, 8);
+    qtest_writel(qts, ldc + 0x18, 24);
+    qtest_writel(qts, ldc + 0x1c, 24);
+    qtest_writel(qts, ldc + 0x20, 0);
+    qtest_writel(qts, ldc + 0x24, 0);
+    qtest_writel(qts, ldc + 0x28, 0);
+    qtest_writel(qts, ldc + 0x2c, 0);
+    qtest_writel(qts, ldc + 0x38, 3);
+    qtest_writel(qts, ldc + 0x30, 1);
+    g_assert_true(qtest_readl(qts, ldc + 0x34) & 1);
+
+    /* DPU primary plane from LDC output */
+    qtest_writel(qts, dpu + 0x04, 8);
+    qtest_writel(qts, dpu + 0x08, 8);
+    qtest_writel(qts, dpu + 0x40 + 0x00, (uint32_t)ldc_out);
+    qtest_writel(qts, dpu + 0x40 + 0x04, 24);
+    qtest_writel(qts, dpu + 0x40 + 0x08, 0);
+    qtest_writel(qts, dpu + 0x40 + 0x0c, 8);
+    qtest_writel(qts, dpu + 0x40 + 0x10, 8);
+    qtest_writel(qts, dpu + 0x40 + 0x24, 255);
+    qtest_writel(qts, dpu + 0x40 + 0x28, 1);
+    qtest_writel(qts, dpu + 0x10, 3);
+    qtest_writel(qts, dpu + 0x00, 3);
+    g_assert_true(qtest_readl(qts, dpu + 0x0c) & 1);
+
+    for (x = 9; x <= 12; x++) {
+        g_assert_true(qtest_readl(qts, AUTOVSOC_AP_GICD_BASE +
+                                  GICD_ISPENDR + 4) & (1u << x));
+    }
+
+    qtest_qmp_assert_success(qts,
+        "{'execute': 'screendump', 'arguments': {'filename': %s}}", path);
+    g_assert_true(ppm_read(path, &w, &h, &pix));
+    g_assert_cmpint(w, ==, 8);
+    g_assert_cmpint(h, ==, 8);
+    for (y = 0; y < 8; y++) {
+        for (x = 0; x < 8; x++) {
+            size_t idx = (y * 8 + x) * 3;
+
+            g_assert_cmphex(pix[idx + 0], ==, (x * 3 + y * 5) & 0xff);
+            g_assert_cmphex(pix[idx + 1], ==, (x * 7 + y * 2) & 0xff);
+            g_assert_cmphex(pix[idx + 2], ==, (x * 11 + y * 13) & 0xff);
+        }
+    }
+    g_free(pix);
+    qtest_quit(qts);
+}
+
+static void test_system_integration(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    const uint64_t scratch = 0x80020000;
+    const uintptr_t hsm = 0x24000000;
+    const uintptr_t bc = 0x10008000;
+    static const uint8_t sha_abc[32] = {
+        0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea,
+        0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23,
+        0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c,
+        0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad,
+    };
+    static const uint8_t tag[32] = {
+        0x6b, 0x1c, 0x95, 0x86, 0x68, 0xe3, 0x8d, 0x02,
+        0xf8, 0x71, 0xa1, 0x65, 0xcb, 0xf7, 0x7d, 0x68,
+        0x1f, 0x1b, 0xbc, 0xe2, 0xf0, 0xa1, 0x71, 0xdc,
+        0xf1, 0xbd, 0x9e, 0xb0, 0xae, 0xb7, 0x6e, 0x54,
+    };
+    uint8_t key[32], got[32];
+    uint32_t rx_id = 0, rx_dlc = 0, rx_data[2] = { 0 };
+    const uint32_t tx_data[2] = { 0xa1b2c3d4, 0x55667788 };
+    unsigned int i;
+
+    /* mailbox */
+    qtest_writel(qts, 0x10010020, 1);
+    g_assert_true(qtest_readl(qts, 0x11000200 + 4) & (1u << 13));
+    qtest_writel(qts, 0x10010004, 1);
+
+    /* DMA copy 4 words */
+    for (i = 0; i < 4; i++) {
+        qtest_writel(qts, AUTOVSOC_DRAM_BASE + 0x4000 + i * 4, 0x77000000u + i);
+        qtest_writel(qts, AUTOVSOC_APP_SRAM_BASE + 0x5000 + i * 4, 0);
+    }
+    qtest_writel(qts, 0x21000030, 1);
+    qtest_writel(qts, 0x21000100, 0x80004000);
+    qtest_writel(qts, 0x21000104, 0x01005000);
+    qtest_writel(qts, 0x21000108, 0);
+    qtest_writel(qts, 0x2100010c, 0x80000000u | (2u << 18) | (2u << 21) |
+                 0x0c000000u | 4);
+    qtest_writel(qts, 0x21000110, 0x8001);
+    for (i = 0; i < 4; i++) {
+        g_assert_cmphex(qtest_readl(qts, AUTOVSOC_APP_SRAM_BASE + 0x5000 + i * 4),
+                        ==, 0x77000000u + i);
+    }
+
+    /* CAN loopback */
+    can_configure(qts, AUTOVSOC_CAN_BASE, CAN_MSR_LBACK);
+    can_send(qts, AUTOVSOC_CAN_BASE, 0x123u << 21, 8u << 28, tx_data, 2);
+    can_read(qts, AUTOVSOC_CAN_BASE, &rx_id, &rx_dlc, rx_data, 2);
+    g_assert_cmphex(rx_data[0], ==, tx_data[0]);
+    g_assert_cmphex(rx_data[1], ==, tx_data[1]);
+
+    /* HSM SHA-256("abc") */
+    mem_write_bytes(qts, scratch, (const uint8_t *)"abc", 3);
+    qtest_writel(qts, hsm + 0x14, (uint32_t)scratch);
+    qtest_writel(qts, hsm + 0x18, (uint32_t)(scratch + 0x100));
+    qtest_writel(qts, hsm + 0x1c, 3);
+    qtest_writel(qts, hsm + 0x10, 1);
+    g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 0);
+    mem_read_bytes(qts, scratch + 0x100, got, 32);
+    g_assert_true(memcmp(got, sha_abc, 32) == 0);
+    qtest_writel(qts, hsm + 0x34, 7);
+
+    /* Secure boot valid image */
+    memset(key, 0x42, sizeof(key));
+    boot_load_key(qts, key, sizeof(key));
+    mem_write_bytes(qts, 0x80020100, (const uint8_t *)"AUTOVSOC-IMAGE-V1", 17);
+    mem_write_bytes(qts, 0x80020111, tag, 32);
+    qtest_writel(qts, bc + 0x00, 0x80020100);
+    qtest_writel(qts, bc + 0x04, 17);
+    qtest_writel(qts, bc + 0x18, 1);
+    qtest_writel(qts, bc + 0x08, 1);
+    g_assert_cmphex(qtest_readl(qts, bc + 0x0c), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, bc + 0x10), ==, 7);
+
+    /* Reset independence */
+    qtest_writel(qts, AUTOVSOC_UART0_BASE + PL011_IBRD, 0x1234);
+    qtest_writel(qts, 0x20010000 + PL011_IBRD, 0x5678);
+    qtest_writel(qts, 0x10000000, 4); /* SCP reset */
+    g_assert_cmphex(qtest_readl(qts, 0x20010000 + PL011_IBRD), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, AUTOVSOC_UART0_BASE + PL011_IBRD),
+                    ==, 0x1234);
+
+    qtest_quit(qts);
+}
+
 static void wait_for_byte(QTestState *qts, uint64_t addr, uint8_t expected)
 {
     unsigned int i;
@@ -1475,7 +1654,7 @@ static void write_m85_probe(QTestState *qts, uint32_t base, uint32_t sp,
 
 static void test_cpu_probe(void)
 {
-    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS " -accel tcg");
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS " -accel tcg -S");
     static const uint32_t a720ae_probe[] = {
         0xd2a02000, /* movz x0, #0x100, lsl #16 */
         0xf2802000, /* movk x0, #0x100 */
@@ -1520,7 +1699,9 @@ static void test_cpu_probe(void)
     write_m85_probe(qts, AUTOVSOC_SCP_SRAM_BASE, 0x03001000, 0x85);
     write_m85_probe(qts, AUTOVSOC_SEC_BOOT_ROM_BASE, 0x04001000, 0x86);
 
+    /* VM starts paused (-S): load fresh vectors, then run. */
     qtest_system_reset(qts);
+    qtest_qmp_assert_success(qts, "{'execute': 'cont'}");
 
     wait_for_byte(qts, AUTOVSOC_APP_SRAM_BASE + 0x100, 0xb0);
     wait_for_byte(qts, AUTOVSOC_APP_SRAM_BASE + 0x101, 0xb1);
@@ -1569,6 +1750,8 @@ int main(int argc, char **argv)
     qtest_add_func("autovsoc-v1/isp", test_isp);
     qtest_add_func("autovsoc-v1/ldc", test_ldc);
     qtest_add_func("autovsoc-v1/dpu", test_dpu);
+    qtest_add_func("autovsoc-v1/video-pipeline", test_video_pipeline);
+    qtest_add_func("autovsoc-v1/system-integration", test_system_integration);
     /* firewall check lives in cpu-probe (APP probe reads denied sec SRAM) */
 
     return g_test_run();
