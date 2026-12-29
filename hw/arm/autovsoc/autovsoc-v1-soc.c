@@ -5,6 +5,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/bswap.h"
 #include "qapi/error.h"
 #include "hw/core/cpu.h"
 #include "hw/core/qdev-properties.h"
@@ -45,6 +46,14 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
                            AUTOVSOC_V1_SEC_BOOT_ROM_SIZE, &error_fatal);
     memory_region_add_subregion(sysmem, AUTOVSOC_V1_SEC_BOOT_ROM_BASE,
                                 &s->sec_boot_rom);
+    {
+        /* Default secure reset image: Thumb self-loop; tests overwrite. */
+        uint8_t *p = memory_region_get_ram_ptr(&s->sec_boot_rom);
+
+        stl_le_p(p + 0x00, (uint32_t)(AUTOVSOC_V1_SEC_SRAM_BASE + 0x1000));
+        stl_le_p(p + 0x04, (uint32_t)(AUTOVSOC_V1_SEC_BOOT_ROM_BASE + 0x41));
+        stl_le_p(p + 0x40, 0x0000e7fe);
+    }
 
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->dsu), &local_err)) {
         error_propagate(errp, local_err);

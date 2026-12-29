@@ -188,12 +188,93 @@ static void test_memory_map(void)
     qtest_quit(qts);
 }
 
+static void wait_for_byte(QTestState *qts, uint64_t addr, uint8_t expected)
+{
+    unsigned int i;
+
+    for (i = 0; i < 5000; i++) {
+        if (qtest_readb(qts, addr) == expected) {
+            return;
+        }
+        g_usleep(1000);
+    }
+    g_assert_cmphex(qtest_readb(qts, addr), ==, expected);
+}
+
+static void write_m85_probe(QTestState *qts, uint32_t base, uint32_t sp,
+                            uint32_t magic)
+{
+    qtest_writel(qts, base + 0x00, sp);
+    qtest_writel(qts, base + 0x04, base + 0x41);
+    qtest_writel(qts, base + 0x40,
+                 (uint32_t)(0x2000 | (2 << 8) | magic) |
+                 ((uint32_t)0x4801 << 16));
+    qtest_writel(qts, base + 0x44, 0x7002 | ((uint32_t)0xe7fe << 16));
+    qtest_writel(qts, base + 0x48, base + 0x100);
+}
+
+static void test_cpu_probe(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS " -accel tcg");
+    static const uint32_t a720ae_probe[] = {
+        0xd2a02000, /* movz x0, #0x100, lsl #16 */
+        0xf2802000, /* movk x0, #0x100 */
+        0xd53800a2, /* mrs x2, mpidr_el1 */
+        0x53001c42, /* ubfx w2, w2, #0, #8 */
+        0x52801601, /* movz w1, #0xb0 */
+        0x0b020021, /* add w1, w1, w2 */
+        0x38226801, /* strb w1, [x0, x2] */
+        0x14000000, /* b . */
+    };
+    static const uint32_t r52_probe[] = {
+        0xe10f0000, /* mrs r0, cpsr */
+        0xe200001f, /* and r0, r0, #0x1f */
+        0xe350001a, /* cmp r0, #0x1a */
+        0x1a000004, /* bne 1f */
+        0xe30001d3, /* movw r0, #0x1d3 (SVC, A/I/F masked) */
+        0xe16ff000, /* msr spsr_cxsf, r0 */
+        0xe28f1004, /* adr r1, 1f */
+        0xe12ef301, /* msr elr_hyp, r1 */
+        0xe160006e, /* eret */
+        0xee102fb0, /* mrc p15, 0, r2, c0, c0, 5 (MPIDR) */
+        0xe20220ff, /* and r2, r2, #0xff */
+        0xe3001050, /* movw r1, #0x50 */
+        0xe0811002, /* add r1, r1, r2 */
+        0xe3000100, /* movw r0, #0x0100 */
+        0xe3400200, /* movt r0, #0x0200 */
+        0xe7c01002, /* strb r1, [r0, r2] */
+        0xeafffffe, /* b . */
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(a720ae_probe); i++) {
+        qtest_writel(qts, AUTOVSOC_APP_SRAM_BASE + i * 4, a720ae_probe[i]);
+    }
+    for (i = 0; i < ARRAY_SIZE(r52_probe); i++) {
+        qtest_writel(qts, AUTOVSOC_SAFETY_SRAM_BASE + i * 4, r52_probe[i]);
+    }
+    write_m85_probe(qts, AUTOVSOC_SCP_SRAM_BASE, 0x03001000, 0x85);
+    write_m85_probe(qts, AUTOVSOC_SEC_BOOT_ROM_BASE, 0x04001000, 0x86);
+
+    qtest_system_reset(qts);
+
+    wait_for_byte(qts, AUTOVSOC_APP_SRAM_BASE + 0x100, 0xb0);
+    wait_for_byte(qts, AUTOVSOC_APP_SRAM_BASE + 0x101, 0xb1);
+    wait_for_byte(qts, AUTOVSOC_SAFETY_SRAM_BASE + 0x102, 0x52);
+    wait_for_byte(qts, AUTOVSOC_SAFETY_SRAM_BASE + 0x103, 0x53);
+    wait_for_byte(qts, AUTOVSOC_SCP_SRAM_BASE + 0x100, 0x85);
+    wait_for_byte(qts, AUTOVSOC_SEC_BOOT_ROM_BASE + 0x100, 0x86);
+
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
 
     qtest_add_func("autovsoc-v1/machine-init", test_machine_init);
     qtest_add_func("autovsoc-v1/memory-map", test_memory_map);
+    qtest_add_func("autovsoc-v1/cpu-probe", test_cpu_probe);
 
     return g_test_run();
 }

@@ -5,6 +5,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/bswap.h"
 #include "qapi/error.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/qdev-clock.h"
@@ -50,6 +51,18 @@ static void autovsoc_m85_domain_realize(DeviceState *dev, Error **errp)
     memory_region_init_ram(&s->sram, OBJECT(s), ram_name,
                            s->sram_size, &error_fatal);
     memory_region_add_subregion(sysmem, s->sram_base, &s->sram);
+
+    if (s->init_svtor == 0) {
+        /*
+         * Default reset image: a safe Thumb self-loop so the M85 does not
+         * lock up before firmware is loaded. Tests overwrite this.
+         */
+        uint8_t *p = memory_region_get_ram_ptr(&s->sram);
+
+        stl_le_p(p + 0x00, (uint32_t)(s->sram_base + 0x1000));
+        stl_le_p(p + 0x04, (uint32_t)(s->sram_base + 0x41));
+        stl_le_p(p + 0x40, 0x0000e7fe);
+    }
 
     /* Per-domain view: whole system memory plus own reset boot alias. */
     memory_region_init(&s->view, OBJECT(s), view_name, UINT64_MAX);
