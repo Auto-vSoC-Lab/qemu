@@ -1,0 +1,101 @@
+/*
+ * Auto-vSoC v1 SoC composition object
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+
+#include "qemu/osdep.h"
+#include "qapi/error.h"
+#include "hw/core/cpu.h"
+#include "hw/core/qdev-properties.h"
+#include "hw/arm/autovsoc/autovsoc-v1-soc.h"
+#include "hw/arm/autovsoc/autovsoc-v1.h"
+#include "system/address-spaces.h"
+#include "system/memory.h"
+#include "qom/object.h"
+
+void autovsoc_cpu_reset(void *opaque)
+{
+    cpu_reset(CPU(opaque));
+}
+
+static void autovsoc_v1_soc_init(Object *obj)
+{
+    AutoVSocV1State *s = AUTOVSOC_V1_SOC(obj);
+
+    object_initialize_child(obj, "dsu", &s->dsu, TYPE_AUTOVSOC_DSU120AE);
+    object_initialize_child(obj, "safety", &s->safety,
+                            TYPE_AUTOVSOC_SAFETY_ISLAND);
+    object_initialize_child(obj, "scp", &s->scp, TYPE_AUTOVSOC_M85_DOMAIN);
+    object_initialize_child(obj, "sec", &s->sec, TYPE_AUTOVSOC_M85_DOMAIN);
+}
+
+static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
+{
+    AutoVSocV1State *s = AUTOVSOC_V1_SOC(dev);
+    MemoryRegion *sysmem = get_system_memory();
+    Error *local_err = NULL;
+
+    memory_region_init_ram(&s->boot_rom, OBJECT(s), "autovsoc-v1.boot-rom",
+                           AUTOVSOC_V1_BOOT_ROM_SIZE, &error_fatal);
+    memory_region_add_subregion(sysmem, AUTOVSOC_V1_BOOT_ROM_BASE,
+                                &s->boot_rom);
+    memory_region_init_ram(&s->sec_boot_rom, OBJECT(s),
+                           "autovsoc-v1.sec-boot-rom",
+                           AUTOVSOC_V1_SEC_BOOT_ROM_SIZE, &error_fatal);
+    memory_region_add_subregion(sysmem, AUTOVSOC_V1_SEC_BOOT_ROM_BASE,
+                                &s->sec_boot_rom);
+
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->dsu), &local_err)) {
+        error_propagate(errp, local_err);
+        return;
+    }
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->safety), &local_err)) {
+        error_propagate(errp, local_err);
+        return;
+    }
+
+    qdev_prop_set_uint64(DEVICE(&s->scp), "sram-base",
+                         AUTOVSOC_V1_SCP_SRAM_BASE);
+    qdev_prop_set_uint64(DEVICE(&s->scp), "sram-size",
+                         AUTOVSOC_V1_SCP_SRAM_SIZE);
+    qdev_prop_set_uint64(DEVICE(&s->scp), "init-svtor", 0);
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->scp), &local_err)) {
+        error_propagate(errp, local_err);
+        return;
+    }
+
+    qdev_prop_set_uint64(DEVICE(&s->sec), "sram-base",
+                         AUTOVSOC_V1_SEC_SRAM_BASE);
+    qdev_prop_set_uint64(DEVICE(&s->sec), "sram-size",
+                         AUTOVSOC_V1_SEC_SRAM_SIZE);
+    qdev_prop_set_uint64(DEVICE(&s->sec), "init-svtor",
+                         AUTOVSOC_V1_SEC_BOOT_ROM_BASE);
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->sec), &local_err)) {
+        error_propagate(errp, local_err);
+        return;
+    }
+}
+
+static void autovsoc_v1_soc_class_init(ObjectClass *oc, const void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(oc);
+
+    dc->realize = autovsoc_v1_soc_realize;
+    dc->user_creatable = false;
+}
+
+static const TypeInfo autovsoc_v1_soc_info = {
+    .name = TYPE_AUTOVSOC_V1_SOC,
+    .parent = TYPE_SYS_BUS_DEVICE,
+    .instance_size = sizeof(AutoVSocV1State),
+    .instance_init = autovsoc_v1_soc_init,
+    .class_init = autovsoc_v1_soc_class_init,
+};
+
+static void autovsoc_v1_soc_register_types(void)
+{
+    type_register_static(&autovsoc_v1_soc_info);
+}
+
+type_init(autovsoc_v1_soc_register_types)

@@ -1,0 +1,31 @@
+/*
+ * Auto-vSoC v1 SoC composition object
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+
+#ifndef HW_ARM_AUTOVSOC_V1_SOC_H
+#define HW_ARM_AUTOVSOC_V1_SOC_H
+
+#include "hw/core/sysbus.h"
+#include "hw/arm/autovsoc/autovsoc-dsu120ae.h"
+#include "hw/arm/autovsoc/autovsoc-safety-island.h"
+#include "hw/arm/autovsoc/autovsoc-m85-domain.h"
+#include "qom/object.h"
+
+#define TYPE_AUTOVSOC_V1_SOC "autovsoc-v1-soc"
+OBJECT_DECLARE_SIMPLE_TYPE(AutoVSocV1State, AUTOVSOC_V1_SOC)
+
+struct AutoVSocV1State {
+    SysBusDevice parent_obj;
+
+    AutoVSocDsu120ae dsu;
+    AutoVSocSafetyIsland safety;
+    AutoVSocM85Domain scp;
+    AutoVSocM85Domain sec;
+
+    MemoryRegion boot_rom;
+    MemoryRegion sec_boot_rom;
+};
+
+#endif /* HW_ARM_AUTOVSOC_V1_SOC_H */

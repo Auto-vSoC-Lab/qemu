@@ -109,6 +109,11 @@ config SAIL_R52_REF
     select PL011 # UART
     select XLNX_VERSAL_CANFD
 
+config AUTOVSOC_V1_REF
+    bool
+    default y
+    depends on TCG && AARCH64
+
 config NETDUINO2
     bool
     default y
