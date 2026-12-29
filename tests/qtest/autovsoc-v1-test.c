@@ -26,6 +26,18 @@
 #define AUTOVSOC_SEC_BOOT_ROM_SIZE  0x00080000
 #define AUTOVSOC_DRAM_BASE          0x80000000
 #define AUTOVSOC_DRAM_SIZE          0x40000000
+#define AUTOVSOC_UART0_BASE         0x20000000
+
+/* PL011 register offsets */
+#define PL011_DR    0x00
+#define PL011_FR    0x18
+#define PL011_IBRD  0x24
+#define PL011_FBRD  0x28
+#define PL011_LCR_H 0x2c
+#define PL011_CR    0x30
+#define PL011_IMSC  0x38
+#define PL011_ICR   0x44
+#define PL011_ID0   0xfe0
 
 static int64_t qom_get_int(QTestState *qts, const char *path,
                            const char *property)
@@ -188,6 +200,68 @@ static void test_memory_map(void)
     qtest_quit(qts);
 }
 
+static void test_uart_mmio(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    uintptr_t base = AUTOVSOC_UART0_BASE;
+
+    /* Reset values */
+    g_assert_cmphex(qtest_readl(qts, base + PL011_FR), ==, 0x90);
+    g_assert_cmphex(qtest_readl(qts, base + PL011_CR), ==, 0x300);
+
+    /* PL011 ID registers */
+    g_assert_cmphex(qtest_readl(qts, base + PL011_ID0 + 0x00), ==, 0x11);
+    g_assert_cmphex(qtest_readl(qts, base + PL011_ID0 + 0x04), ==, 0x10);
+    g_assert_cmphex(qtest_readl(qts, base + PL011_ID0 + 0x08), ==, 0x14);
+    g_assert_cmphex(qtest_readl(qts, base + PL011_ID0 + 0x0c), ==, 0x00);
+    g_assert_cmphex(qtest_readl(qts, base + PL011_ID0 + 0x10), ==, 0x0d);
+    g_assert_cmphex(qtest_readl(qts, base + PL011_ID0 + 0x14), ==, 0xf0);
+    g_assert_cmphex(qtest_readl(qts, base + PL011_ID0 + 0x18), ==, 0x05);
+    g_assert_cmphex(qtest_readl(qts, base + PL011_ID0 + 0x1c), ==, 0xb1);
+
+    qtest_writel(qts, base + PL011_IBRD, 0x1234);
+    g_assert_cmphex(qtest_readl(qts, base + PL011_IBRD), ==, 0x1234);
+    qtest_writel(qts, base + PL011_FBRD, 0x55);
+    g_assert_cmphex(qtest_readl(qts, base + PL011_FBRD), ==, 0x15);
+    qtest_writel(qts, base + PL011_LCR_H, 0x70);
+    g_assert_cmphex(qtest_readl(qts, base + PL011_LCR_H), ==, 0x70);
+    qtest_writel(qts, base + PL011_CR, 0x301);
+    g_assert_cmphex(qtest_readl(qts, base + PL011_CR), ==, 0x301);
+
+    qtest_quit(qts);
+}
+
+static void test_uart_console(void)
+{
+#ifdef _WIN32
+    g_test_skip("serial socket test not supported on Windows");
+#else
+    int sock_fd = -1;
+    QTestState *qts = qtest_init_with_serial("-machine autovsoc-v1-ref",
+                                             &sock_fd);
+    const char msg[] = "AUTOVSOC\n";
+    char buf[sizeof(msg) - 1];
+    size_t got = 0;
+
+    qtest_writel(qts, AUTOVSOC_UART0_BASE + PL011_CR, 0x301);
+    for (size_t i = 0; i < sizeof(msg) - 1; i++) {
+        qtest_writel(qts, AUTOVSOC_UART0_BASE + PL011_DR,
+                     (uint8_t)msg[i]);
+    }
+
+    while (got < sizeof(buf)) {
+        ssize_t n = recv(sock_fd, buf + got, sizeof(buf) - got, 0);
+
+        g_assert_cmpint(n, >, 0);
+        got += n;
+    }
+    g_assert_true(memcmp(buf, msg, sizeof(buf)) == 0);
+
+    close(sock_fd);
+    qtest_quit(qts);
+#endif
+}
+
 static void wait_for_byte(QTestState *qts, uint64_t addr, uint8_t expected)
 {
     unsigned int i;
@@ -275,6 +349,8 @@ int main(int argc, char **argv)
     qtest_add_func("autovsoc-v1/machine-init", test_machine_init);
     qtest_add_func("autovsoc-v1/memory-map", test_memory_map);
     qtest_add_func("autovsoc-v1/cpu-probe", test_cpu_probe);
+    qtest_add_func("autovsoc-v1/uart-mmio", test_uart_mmio);
+    qtest_add_func("autovsoc-v1/uart-console", test_uart_console);
 
     return g_test_run();
 }

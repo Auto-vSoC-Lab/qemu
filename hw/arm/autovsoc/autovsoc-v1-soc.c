@@ -13,6 +13,8 @@
 #include "hw/arm/autovsoc/autovsoc-v1.h"
 #include "system/address-spaces.h"
 #include "system/memory.h"
+#include "system/system.h"
+#include "hw/char/pl011.h"
 #include "qom/object.h"
 
 void autovsoc_cpu_reset(void *opaque)
@@ -29,6 +31,7 @@ static void autovsoc_v1_soc_init(Object *obj)
                             TYPE_AUTOVSOC_SAFETY_ISLAND);
     object_initialize_child(obj, "scp", &s->scp, TYPE_AUTOVSOC_M85_DOMAIN);
     object_initialize_child(obj, "sec", &s->sec, TYPE_AUTOVSOC_M85_DOMAIN);
+    object_initialize_child(obj, "uart0", &s->uart0, TYPE_PL011);
 }
 
 static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
@@ -84,6 +87,13 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
         error_propagate(errp, local_err);
         return;
     }
+
+    qdev_prop_set_chr(DEVICE(&s->uart0), "chardev", serial_hd(0));
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->uart0), &local_err)) {
+        error_propagate(errp, local_err);
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->uart0), 0, AUTOVSOC_V1_UART0_BASE);
 }
 
 static void autovsoc_v1_soc_class_init(ObjectClass *oc, const void *data)

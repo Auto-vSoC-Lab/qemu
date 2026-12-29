@@ -11,6 +11,7 @@
 #include "hw/arm/autovsoc/autovsoc-dsu120ae.h"
 #include "hw/arm/autovsoc/autovsoc-safety-island.h"
 #include "hw/arm/autovsoc/autovsoc-m85-domain.h"
+#include "hw/char/pl011.h"
 #include "qom/object.h"
 
 #define TYPE_AUTOVSOC_V1_SOC "autovsoc-v1-soc"
@@ -26,6 +27,8 @@ struct AutoVSocV1State {
 
     MemoryRegion boot_rom;
     MemoryRegion sec_boot_rom;
+
+    PL011State uart0;
 };
 
 #endif /* HW_ARM_AUTOVSOC_V1_SOC_H */
