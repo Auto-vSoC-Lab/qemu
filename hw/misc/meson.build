@@ -12,6 +12,9 @@ system_ss.add(when: 'CONFIG_LED', if_true: files('led.c'))
 system_ss.add(when: 'CONFIG_AUTOVSOC_V1_REF', if_true: files(
   'autovsoc-mailbox.c',
   'autovsoc-sysctrl.c',
+  'autovsoc-otp.c',
+  'autovsoc-trng.c',
+  'autovsoc-secdebug.c',
 ))
 system_ss.add(when: 'CONFIG_PVPANIC_COMMON', if_true: files('pvpanic.c'))
 

@@ -21,6 +21,9 @@
 #include "hw/dma/pl080.h"
 #include "hw/misc/autovsoc-mailbox.h"
 #include "hw/misc/autovsoc-sysctrl.h"
+#include "hw/misc/autovsoc-otp.h"
+#include "hw/misc/autovsoc-trng.h"
+#include "hw/misc/autovsoc-secdebug.h"
 #include "hw/i2c/designware_i2c.h"
 #include "hw/net/lan9118.h"
 #include "hw/net/xlnx-versal-canfd.h"
@@ -50,6 +53,10 @@ static void autovsoc_v1_soc_init(Object *obj)
                             TYPE_AUTOVSOC_V1_MAILBOX);
     object_initialize_child(obj, "sysctrl", &s->sysctrl,
                             TYPE_AUTOVSOC_V1_SYSCTRL);
+    object_initialize_child(obj, "otp", &s->otp, TYPE_AUTOVSOC_OTP);
+    object_initialize_child(obj, "trng", &s->trng, TYPE_AUTOVSOC_TRNG);
+    object_initialize_child(obj, "secdebug", &s->secdebug,
+                            TYPE_AUTOVSOC_SECDEBUG);
 }
 
 static void autovsoc_v1_soc_reset_domain(AutoVSocV1State *s,
@@ -226,68 +233,85 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
     }
 
     {
-        DeviceState *dev;
+        DeviceState *pdev;
 
-        dev = qdev_new(TYPE_DESIGNWARE_I2C);
-        object_property_add_child(OBJECT(s), "i2c0", OBJECT(dev));
-        if (!sysbus_realize(SYS_BUS_DEVICE(dev), &local_err)) {
+        pdev = qdev_new(TYPE_DESIGNWARE_I2C);
+        object_property_add_child(OBJECT(s), "i2c0", OBJECT(pdev));
+        if (!sysbus_realize(SYS_BUS_DEVICE(pdev), &local_err)) {
             error_propagate(errp, local_err);
             return;
         }
-        sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, AUTOVSOC_V1_I2C_BASE);
-        sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
+        sysbus_mmio_map(SYS_BUS_DEVICE(pdev), 0, AUTOVSOC_V1_I2C_BASE);
+        sysbus_connect_irq(SYS_BUS_DEVICE(pdev), 0,
                            autovsoc_dsu120ae_spi_irq(&s->dsu,
                                                      AUTOVSOC_V1_AP_SPI_I2C));
 
-        dev = qdev_new(TYPE_PL022);
-        object_property_add_child(OBJECT(s), "spi0", OBJECT(dev));
-        if (!sysbus_realize(SYS_BUS_DEVICE(dev), &local_err)) {
+        pdev = qdev_new(TYPE_PL022);
+        object_property_add_child(OBJECT(s), "spi0", OBJECT(pdev));
+        if (!sysbus_realize(SYS_BUS_DEVICE(pdev), &local_err)) {
             error_propagate(errp, local_err);
             return;
         }
-        sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, AUTOVSOC_V1_SPI_BASE);
-        sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
+        sysbus_mmio_map(SYS_BUS_DEVICE(pdev), 0, AUTOVSOC_V1_SPI_BASE);
+        sysbus_connect_irq(SYS_BUS_DEVICE(pdev), 0,
                            autovsoc_dsu120ae_spi_irq(&s->dsu,
                                                      AUTOVSOC_V1_AP_SPI_SPI));
 
-        dev = qdev_new("pl061");
-        object_property_add_child(OBJECT(s), "gpio0", OBJECT(dev));
-        if (!sysbus_realize(SYS_BUS_DEVICE(dev), &local_err)) {
+        pdev = qdev_new("pl061");
+        object_property_add_child(OBJECT(s), "gpio0", OBJECT(pdev));
+        if (!sysbus_realize(SYS_BUS_DEVICE(pdev), &local_err)) {
             error_propagate(errp, local_err);
             return;
         }
-        sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, AUTOVSOC_V1_GPIO_BASE);
-        sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
+        sysbus_mmio_map(SYS_BUS_DEVICE(pdev), 0, AUTOVSOC_V1_GPIO_BASE);
+        sysbus_connect_irq(SYS_BUS_DEVICE(pdev), 0,
                            autovsoc_dsu120ae_spi_irq(&s->dsu,
                                                      AUTOVSOC_V1_AP_SPI_GPIO));
 
-        dev = qdev_new("sp804");
-        object_property_add_child(OBJECT(s), "timer0", OBJECT(dev));
-        qdev_prop_set_uint32(dev, "freq0", 25000000);
-        qdev_prop_set_uint32(dev, "freq1", 25000000);
-        if (!sysbus_realize(SYS_BUS_DEVICE(dev), &local_err)) {
+        pdev = qdev_new("sp804");
+        object_property_add_child(OBJECT(s), "timer0", OBJECT(pdev));
+        qdev_prop_set_uint32(pdev, "freq0", 25000000);
+        qdev_prop_set_uint32(pdev, "freq1", 25000000);
+        if (!sysbus_realize(SYS_BUS_DEVICE(pdev), &local_err)) {
             error_propagate(errp, local_err);
             return;
         }
-        sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, AUTOVSOC_V1_TIMER_BASE);
-        sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
+        sysbus_mmio_map(SYS_BUS_DEVICE(pdev), 0, AUTOVSOC_V1_TIMER_BASE);
+        sysbus_connect_irq(SYS_BUS_DEVICE(pdev), 0,
                            autovsoc_dsu120ae_spi_irq(&s->dsu,
                                                      AUTOVSOC_V1_AP_SPI_TIMER));
 
-        dev = qdev_new(TYPE_WDT_SBSA);
-        object_property_add_child(OBJECT(s), "wdt0", OBJECT(dev));
-        qdev_prop_set_uint64(dev, "clock-frequency", 25000000);
-        if (!sysbus_realize(SYS_BUS_DEVICE(dev), &local_err)) {
+        pdev = qdev_new(TYPE_WDT_SBSA);
+        object_property_add_child(OBJECT(s), "wdt0", OBJECT(pdev));
+        qdev_prop_set_uint64(pdev, "clock-frequency", 25000000);
+        if (!sysbus_realize(SYS_BUS_DEVICE(pdev), &local_err)) {
             error_propagate(errp, local_err);
             return;
         }
-        sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, AUTOVSOC_V1_WDT_BASE);
-        sysbus_mmio_map(SYS_BUS_DEVICE(dev), 1,
+        sysbus_mmio_map(SYS_BUS_DEVICE(pdev), 0, AUTOVSOC_V1_WDT_BASE);
+        sysbus_mmio_map(SYS_BUS_DEVICE(pdev), 1,
                         AUTOVSOC_V1_WDT_BASE + 0x1000);
-        sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0,
+        sysbus_connect_irq(SYS_BUS_DEVICE(pdev), 0,
                            autovsoc_dsu120ae_spi_irq(&s->dsu,
                                                      AUTOVSOC_V1_AP_SPI_WDT));
     }
+
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->otp), &local_err)) {
+        error_propagate(errp, local_err);
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->otp), 0, AUTOVSOC_V1_OTP_BASE);
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->trng), &local_err)) {
+        error_propagate(errp, local_err);
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->trng), 0, AUTOVSOC_V1_TRNG_BASE);
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->secdebug), &local_err)) {
+        error_propagate(errp, local_err);
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->secdebug), 0,
+                    AUTOVSOC_V1_SECDEBUG_BASE);
 
     qdev_prop_set_chr(DEVICE(&s->uart0), "chardev", serial_hd(0));
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->uart0), &local_err)) {

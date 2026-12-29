@@ -14,6 +14,9 @@
 #include "hw/char/pl011.h"
 #include "hw/misc/autovsoc-mailbox.h"
 #include "hw/misc/autovsoc-sysctrl.h"
+#include "hw/misc/autovsoc-otp.h"
+#include "hw/misc/autovsoc-trng.h"
+#include "hw/misc/autovsoc-secdebug.h"
 #include "qom/object.h"
 
 #define TYPE_AUTOVSOC_V1_SOC "autovsoc-v1-soc"
@@ -34,6 +37,9 @@ struct AutoVSocV1State {
     PL011State uart1;
     AutoVSocV1Mailbox mailbox;
     AutoVSocV1Sysctrl sysctrl;
+    AutoVSocOtpState otp;
+    AutoVSocTrngState trng;
+    AutoVSocSecdebugState secdebug;
     DeviceState *dma;
 };
 

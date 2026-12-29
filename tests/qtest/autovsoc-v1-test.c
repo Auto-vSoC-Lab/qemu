@@ -681,6 +681,94 @@ static void test_peripherals(void)
     qtest_quit(qts);
 }
 
+static void test_otp(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    const uintptr_t base = 0x24100000;
+
+    qtest_writel(qts, base + 0x04, 0);
+    qtest_writel(qts, base + 0x00, 0x3);
+    qtest_writel(qts, base + 0x08, 1);
+    g_assert_cmphex(qtest_readl(qts, base + 0x00), ==, 0x3);
+
+    /* 1 -> 0 attempt rejected, ERROR set */
+    qtest_writel(qts, base + 0x00, 0x1);
+    qtest_writel(qts, base + 0x08, 1);
+    g_assert_cmphex(qtest_readl(qts, base + 0x00), ==, 0x3);
+    g_assert_true(qtest_readl(qts, base + 0x0c) & 1);
+    qtest_writel(qts, base + 0x0c, 1);
+    g_assert_cmphex(qtest_readl(qts, base + 0x0c), ==, 0);
+
+    qtest_writel(qts, base + 0x04, 1);
+    qtest_writel(qts, base + 0x00, 0x7);
+    qtest_writel(qts, base + 0x08, 1);
+    g_assert_cmphex(qtest_readl(qts, base + 0x00), ==, 0x7);
+
+    qtest_writel(qts, base + 0x10, 1);
+    g_assert_cmphex(qtest_readl(qts, base + 0x10), ==, 1);
+    qtest_writel(qts, base + 0x04, 2);
+    qtest_writel(qts, base + 0x00, 0xf);
+    qtest_writel(qts, base + 0x08, 1);
+    g_assert_cmphex(qtest_readl(qts, base + 0x00), ==, 0);
+    g_assert_true(qtest_readl(qts, base + 0x0c) & 1);
+
+    qtest_quit(qts);
+}
+
+static void test_trng(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    const uintptr_t base = 0x24200000;
+    uint32_t v1, v2, w1, w2;
+
+    g_assert_true(qtest_readl(qts, base + 0x04) & 2);
+    g_assert_false(qtest_readl(qts, base + 0x04) & 1);
+    qtest_writel(qts, base + 0x08, 1);
+    g_assert_true(qtest_readl(qts, base + 0x04) & 1);
+    v1 = qtest_readl(qts, base + 0x00);
+    v2 = qtest_readl(qts, base + 0x00);
+    g_assert_cmphex(v1, !=, v2);
+
+    qtest_system_reset(qts);
+    qtest_writel(qts, base + 0x08, 1);
+    w1 = qtest_readl(qts, base + 0x00);
+    w2 = qtest_readl(qts, base + 0x00);
+    g_assert_cmphex(w1, ==, v1);
+    g_assert_cmphex(w2, ==, v2);
+
+    qtest_quit(qts);
+}
+
+static void test_secdebug(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    const uintptr_t base = 0x24300000;
+    const uintptr_t sysctrl = 0x10000000;
+
+    g_assert_cmphex(qtest_readl(qts, base + 0x00), ==, 0);
+    qtest_writel(qts, base + 0x08, 1);
+    g_assert_cmphex(qtest_readl(qts, base + 0x0c), ==, 1);
+
+    qtest_writel(qts, base + 0x04, 1); /* PROVISIONED */
+    g_assert_cmphex(qtest_readl(qts, base + 0x00), ==, 1);
+    qtest_writel(qts, base + 0x04, 2); /* LOCKED */
+    g_assert_cmphex(qtest_readl(qts, base + 0x00), ==, 2);
+    g_assert_cmphex(qtest_readl(qts, base + 0x0c), ==, 2);
+    qtest_writel(qts, base + 0x08, 1);
+    g_assert_cmphex(qtest_readl(qts, base + 0x0c), ==, 2);
+    qtest_writel(qts, base + 0x04, 3); /* RMA */
+    g_assert_cmphex(qtest_readl(qts, base + 0x00), ==, 3);
+    g_assert_cmphex(qtest_readl(qts, base + 0x0c), ==, 6);
+    qtest_writel(qts, base + 0x04, 2); /* illegal backwards */
+    g_assert_cmphex(qtest_readl(qts, base + 0x00), ==, 3);
+
+    /* SECURE_RESET (bit3) preserves lifecycle state */
+    qtest_writel(qts, sysctrl + 0x00, 1 << 3);
+    g_assert_cmphex(qtest_readl(qts, base + 0x00), ==, 3);
+
+    qtest_quit(qts);
+}
+
 static void wait_for_byte(QTestState *qts, uint64_t addr, uint8_t expected)
 {
     unsigned int i;
@@ -788,6 +876,9 @@ int main(int argc, char **argv)
     qtest_add_func("autovsoc-v1/can", test_can);
     qtest_add_func("autovsoc-v1/eth", test_eth);
     qtest_add_func("autovsoc-v1/i2c-spi-gpio-timer-wdt", test_peripherals);
+    qtest_add_func("autovsoc-v1/otp", test_otp);
+    qtest_add_func("autovsoc-v1/trng", test_trng);
+    qtest_add_func("autovsoc-v1/secdebug", test_secdebug);
     /* firewall check lives in cpu-probe (APP probe reads denied sec SRAM) */
 
     return g_test_run();
