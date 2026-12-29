@@ -411,6 +411,242 @@ static void test_dma(void)
     qtest_quit(qts);
 }
 
+/* Versal CAN FD register offsets/bits */
+#define AUTOVSOC_CAN_BASE   0x20100000
+#define AUTOVSOC_ETH_BASE   0x20200000
+#define CAN_SRR       0x00
+#define CAN_MSR       0x04
+#define CAN_BRP       0x08
+#define CAN_ECR       0x10
+#define CAN_ESR       0x14
+#define CAN_SR        0x18
+#define CAN_ISR       0x1c
+#define CAN_IER       0x20
+#define CAN_ICR       0x24
+#define CAN_TRR       0x90
+#define CAN_AFCR      0xe0
+#define CAN_RXFS      0xe8
+#define CAN_TB_ID     0x100
+#define CAN_TB_DLC    0x104
+#define CAN_TB_DW0    0x108
+#define CAN_AFMR0     0xa00
+#define CAN_AFIR0     0xa04
+#define CAN_RB_ID0    0x2100
+#define CAN_RB_STRIDE 0x48
+#define CAN_SR_CONFIG (1u << 0)
+#define CAN_SR_LBACK  (1u << 1)
+#define CAN_SR_NORMAL (1u << 3)
+#define CAN_MSR_LBACK (1u << 1)
+#define CAN_SRR_SRST  (1u << 0)
+#define CAN_SRR_CEN   (1u << 1)
+#define CAN_ISR_TXOK  (1u << 1)
+#define CAN_ISR_RXOK  (1u << 4)
+
+/* LAN9118 offsets/bits */
+#define LAN9118_RX_FIFO       0x00
+#define LAN9118_TX_FIFO       0x20
+#define LAN9118_RX_STATUS     0x40
+#define LAN9118_TX_STATUS     0x48
+#define LAN9118_ID_REV        0x50
+#define LAN9118_IRQ_CFG       0x54
+#define LAN9118_INT_STS       0x58
+#define LAN9118_INT_EN        0x5c
+#define LAN9118_BYTE_TEST     0x64
+#define LAN9118_FIFO_INT      0x68
+#define LAN9118_HW_CFG        0x74
+#define LAN9118_RX_FIFO_INF   0x7c
+#define LAN9118_MAC_CSR_CMD   0xa4
+#define LAN9118_MAC_CSR_DATA  0xa8
+#define LAN9118_IRQ_EN   (1u << 8)
+#define LAN9118_IRQ_POL  (1u << 4)
+#define LAN9118_IRQ_TYPE (1u << 0)
+#define LAN9118_SW_INT   0x80000000u
+#define LAN9118_TX_IOC_INT 0x00200000u
+#define LAN9118_MAC_CR   1
+#define LAN9118_MAC_CR_PRMS 0x00040000u
+#define LAN9118_MAC_CR_TXEN 0x00000008u
+#define LAN9118_MAC_CR_RXEN 0x00000004u
+#define LAN9118_MAC_ADDRH 2
+#define LAN9118_MAC_ADDRL 3
+#define LAN9118_MAC_MII_ACC 6
+#define LAN9118_MAC_MII_DATA 7
+
+static void can_configure(QTestState *qts, uintptr_t base, uint32_t mode)
+{
+    uint32_t sr;
+
+    qtest_writel(qts, base + CAN_SRR, 0);
+    qtest_writel(qts, base + CAN_MSR, mode);
+    qtest_writel(qts, base + CAN_AFMR0, 0);
+    qtest_writel(qts, base + CAN_AFIR0, 0);
+    qtest_writel(qts, base + CAN_AFCR, 1);
+    qtest_writel(qts, base + CAN_IER, CAN_ISR_TXOK | CAN_ISR_RXOK);
+    sr = qtest_readl(qts, base + CAN_SR);
+    g_assert_cmphex(sr & 0xf, ==, CAN_SR_CONFIG);
+    qtest_writel(qts, base + CAN_SRR, CAN_SRR_CEN);
+    sr = qtest_readl(qts, base + CAN_SR);
+    g_assert_cmphex(sr & 0xf, ==,
+                    (mode & CAN_MSR_LBACK) ? CAN_SR_LBACK : CAN_SR_NORMAL);
+}
+
+static void can_send(QTestState *qts, uintptr_t base, uint32_t id_reg,
+                     uint32_t dlc_reg, const uint32_t *data, unsigned int words)
+{
+    unsigned int i;
+
+    qtest_writel(qts, base + CAN_TB_ID, id_reg);
+    qtest_writel(qts, base + CAN_TB_DLC, dlc_reg);
+    for (i = 0; i < words; i++) {
+        qtest_writel(qts, base + CAN_TB_DW0 + 4 * i, data[i]);
+    }
+    qtest_writel(qts, base + CAN_TRR, 1);
+}
+
+static void can_read(QTestState *qts, uintptr_t base, uint32_t *id_reg,
+                     uint32_t *dlc_reg, uint32_t *data, unsigned int words)
+{
+    uint32_t rxfs = qtest_readl(qts, base + CAN_RXFS);
+    uint32_t ri = rxfs & 0x3f;
+    uint32_t fl = (rxfs >> 8) & 0x7f;
+    uintptr_t slot;
+    unsigned int i;
+
+    g_assert_true(qtest_readl(qts, base + CAN_ISR) & CAN_ISR_RXOK);
+    g_assert_cmpuint(fl, >, 0);
+    slot = base + CAN_RB_ID0 + ri * CAN_RB_STRIDE;
+    *id_reg = qtest_readl(qts, slot);
+    *dlc_reg = qtest_readl(qts, slot + 4);
+    for (i = 0; i < words; i++) {
+        data[i] = qtest_readl(qts, slot + 8 + 4 * i);
+    }
+    qtest_writel(qts, base + CAN_RXFS, (fl << 8) | (1u << 7) | ri);
+    qtest_writel(qts, base + CAN_ICR, CAN_ISR_RXOK);
+}
+
+static void test_can(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    const uintptr_t base = AUTOVSOC_CAN_BASE;
+    const uint32_t id_reg = 0x123u << 21;
+    const uint32_t dlc_reg = 8u << 28;
+    const uint32_t tx_data[2] = { 0x11223344, 0x55667788 };
+    uint32_t rx_data[2] = { 0 };
+    uint32_t rx_id = 0, rx_dlc = 0;
+
+    g_assert_true(qom_has_child(qts, "/machine/soc", "can0",
+                                "xlnx.versal-canfd"));
+    can_configure(qts, base, CAN_MSR_LBACK);
+    can_send(qts, base, id_reg, dlc_reg, tx_data, 2);
+    can_read(qts, base, &rx_id, &rx_dlc, rx_data, 2);
+    g_assert_cmphex(rx_id, ==, id_reg);
+    g_assert_cmphex(rx_dlc & 0xf8000000u, ==, dlc_reg & 0xf8000000u);
+    g_assert_cmphex(rx_data[0], ==, tx_data[0]);
+    g_assert_cmphex(rx_data[1], ==, tx_data[1]);
+
+    qtest_quit(qts);
+}
+
+static void eth_mac_write(QTestState *qts, uint32_t reg, uint32_t val)
+{
+    qtest_writel(qts, AUTOVSOC_ETH_BASE + LAN9118_MAC_CSR_DATA, val);
+    qtest_writel(qts, AUTOVSOC_ETH_BASE + LAN9118_MAC_CSR_CMD,
+                 0x80000000u | reg);
+}
+
+static uint32_t eth_mac_read(QTestState *qts, uint32_t reg)
+{
+    qtest_writel(qts, AUTOVSOC_ETH_BASE + LAN9118_MAC_CSR_CMD,
+                 0xc0000000u | reg);
+    return qtest_readl(qts, AUTOVSOC_ETH_BASE + LAN9118_MAC_CSR_DATA);
+}
+
+static void eth_tx_packet(QTestState *qts, const uint8_t *buf, size_t len)
+{
+    const uint32_t cmd_a = 0x80003000u | (uint32_t)len;
+    const uint32_t tag = 0x12340000u;
+    size_t words = (len + 3) / 4;
+    size_t i, j;
+
+    g_assert_cmpuint(len, <, 2048);
+    qtest_writel(qts, AUTOVSOC_ETH_BASE + LAN9118_TX_FIFO, cmd_a);
+    qtest_writel(qts, AUTOVSOC_ETH_BASE + LAN9118_TX_FIFO + 4, tag);
+    for (i = 0; i < words; i++) {
+        uint32_t word = 0;
+
+        for (j = 0; j < 4 && i * 4 + j < len; j++) {
+            word |= (uint32_t)buf[i * 4 + j] << (8 * j);
+        }
+        qtest_writel(qts, AUTOVSOC_ETH_BASE + LAN9118_TX_FIFO, word);
+    }
+}
+
+static size_t eth_rx_packet(QTestState *qts, uint8_t *buf, size_t buflen)
+{
+    uint32_t inf = qtest_readl(qts, AUTOVSOC_ETH_BASE + LAN9118_RX_FIFO_INF);
+    uint32_t status;
+    size_t len, words, i, j;
+
+    g_assert_cmpuint((inf >> 16) & 0xffff, >, 0);
+    status = qtest_readl(qts, AUTOVSOC_ETH_BASE + LAN9118_RX_STATUS);
+    len = ((status >> 16) & 0xffff) - 4;
+    g_assert_cmpuint(len, <=, buflen);
+
+    words = (len + 3) / 4 + 1;
+    for (i = 0; i < words; i++) {
+        uint32_t word = qtest_readl(qts, AUTOVSOC_ETH_BASE +
+                                    LAN9118_RX_FIFO);
+
+        for (j = 0; j < 4 && i * 4 + j < len; j++) {
+            buf[i * 4 + j] = word >> (8 * j);
+        }
+    }
+    return len;
+}
+
+static void test_eth(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    const uintptr_t base = AUTOVSOC_ETH_BASE;
+    uint8_t tx[60];
+    uint8_t rx[60] = { 0 };
+    size_t i;
+
+    g_assert_true(qom_has_child(qts, "/machine/soc", "eth0", "lan9118"));
+    g_assert_cmphex(qtest_readl(qts, base + LAN9118_ID_REV), ==, 0x01180001);
+    g_assert_cmphex(qtest_readl(qts, base + LAN9118_BYTE_TEST),
+                    ==, 0x87654321);
+    g_assert_cmphex(eth_mac_read(qts, LAN9118_MAC_CR),
+                    ==, LAN9118_MAC_CR_PRMS);
+
+    qtest_writel(qts, base + LAN9118_IRQ_CFG,
+                 LAN9118_IRQ_EN | LAN9118_IRQ_POL | LAN9118_IRQ_TYPE);
+    qtest_writel(qts, base + LAN9118_INT_EN, LAN9118_SW_INT);
+    g_assert_true(qtest_readl(qts, base + LAN9118_INT_STS) & LAN9118_SW_INT);
+    g_assert_true(qtest_readl(qts, AUTOVSOC_AP_GICD_BASE +
+                              GICD_ISPENDR + 4) & (1u << 2));
+    qtest_writel(qts, base + LAN9118_INT_STS, LAN9118_SW_INT);
+    g_assert_false(qtest_readl(qts, base + LAN9118_INT_STS) & LAN9118_SW_INT);
+
+    /* internal PHY loopback + MAC TX/RX */
+    eth_mac_write(qts, LAN9118_MAC_MII_DATA, 0x4000);
+    eth_mac_write(qts, LAN9118_MAC_MII_ACC, 0x2);
+    eth_mac_write(qts, LAN9118_MAC_CR,
+                  LAN9118_MAC_CR_PRMS | LAN9118_MAC_CR_TXEN |
+                  LAN9118_MAC_CR_RXEN);
+    for (i = 0; i < sizeof(tx); i++) {
+        tx[i] = (uint8_t)(i ^ 0x5a);
+    }
+    eth_tx_packet(qts, tx, sizeof(tx));
+    g_assert_true(qtest_readl(qts, base + LAN9118_INT_STS) &
+                  LAN9118_TX_IOC_INT);
+    g_assert_cmphex(qtest_readl(qts, base + LAN9118_TX_STATUS),
+                    ==, 0x12340000);
+    g_assert_cmpuint(eth_rx_packet(qts, rx, sizeof(rx)), ==, sizeof(tx));
+    g_assert_true(memcmp(rx, tx, sizeof(tx)) == 0);
+
+    qtest_quit(qts);
+}
+
 static void wait_for_byte(QTestState *qts, uint64_t addr, uint8_t expected)
 {
     unsigned int i;
@@ -515,6 +751,8 @@ int main(int argc, char **argv)
     qtest_add_func("autovsoc-v1/mailbox", test_mailbox);
     qtest_add_func("autovsoc-v1/reset-domains", test_reset_domains);
     qtest_add_func("autovsoc-v1/dma", test_dma);
+    qtest_add_func("autovsoc-v1/can", test_can);
+    qtest_add_func("autovsoc-v1/eth", test_eth);
     /* firewall check lives in cpu-probe (APP probe reads denied sec SRAM) */
 
     return g_test_run();

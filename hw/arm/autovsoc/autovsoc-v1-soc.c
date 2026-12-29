@@ -21,6 +21,10 @@
 #include "hw/dma/pl080.h"
 #include "hw/misc/autovsoc-mailbox.h"
 #include "hw/misc/autovsoc-sysctrl.h"
+#include "hw/net/lan9118.h"
+#include "hw/net/xlnx-versal-canfd.h"
+#include "net/can_emu.h"
+#include "net/net.h"
 #include "qom/object.h"
 
 void autovsoc_cpu_reset(void *opaque)
@@ -181,6 +185,42 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
     sysbus_connect_irq(SYS_BUS_DEVICE(s->dma), 0,
                        autovsoc_dsu120ae_spi_irq(&s->dsu,
                                                  AUTOVSOC_V1_AP_SPI_DMA));
+
+    {
+        CanBusState *canbus = CAN_BUS(object_new(TYPE_CAN_BUS));
+        DeviceState *can;
+        DeviceState *eth;
+
+        object_property_add_child(OBJECT(s), "canbus-internal",
+                                  OBJECT(canbus));
+        object_unref(OBJECT(canbus));
+
+        can = qdev_new(TYPE_XILINX_CANFD);
+        object_property_add_child(OBJECT(s), "can0", OBJECT(can));
+        qdev_prop_set_uint32(can, "ext_clk_freq", 25000000);
+        object_property_set_link(OBJECT(can), "canfdbus", OBJECT(canbus),
+                                 &error_abort);
+        if (!sysbus_realize(SYS_BUS_DEVICE(can), &local_err)) {
+            error_propagate(errp, local_err);
+            return;
+        }
+        sysbus_mmio_map(SYS_BUS_DEVICE(can), 0, AUTOVSOC_V1_CANFD_BASE);
+        sysbus_connect_irq(SYS_BUS_DEVICE(can), 0,
+                           autovsoc_dsu120ae_spi_irq(&s->dsu,
+                                                     AUTOVSOC_V1_AP_SPI_CANFD));
+
+        eth = qdev_new(TYPE_LAN9118);
+        object_property_add_child(OBJECT(s), "eth0", OBJECT(eth));
+        qemu_configure_nic_device(eth, true, NULL);
+        if (!sysbus_realize(SYS_BUS_DEVICE(eth), &local_err)) {
+            error_propagate(errp, local_err);
+            return;
+        }
+        sysbus_mmio_map(SYS_BUS_DEVICE(eth), 0, AUTOVSOC_V1_ETH_BASE);
+        sysbus_connect_irq(SYS_BUS_DEVICE(eth), 0,
+                           autovsoc_dsu120ae_spi_irq(&s->dsu,
+                                                     AUTOVSOC_V1_AP_SPI_ETH));
+    }
 
     qdev_prop_set_chr(DEVICE(&s->uart0), "chardev", serial_hd(0));
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->uart0), &local_err)) {

@@ -116,6 +116,8 @@ config AUTOVSOC_V1_REF
     select ARM_GIC
     select PL011 # UART
     select PL080 # DMA
+    select LAN9118
+    select XLNX_VERSAL_CANFD
 
 config NETDUINO2
     bool
