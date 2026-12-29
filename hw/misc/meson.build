@@ -15,6 +15,7 @@ system_ss.add(when: 'CONFIG_AUTOVSOC_V1_REF', if_true: files(
   'autovsoc-otp.c',
   'autovsoc-trng.c',
   'autovsoc-secdebug.c',
+  'autovsoc-hsm.c',
 ))
 system_ss.add(when: 'CONFIG_PVPANIC_COMMON', if_true: files('pvpanic.c'))
 

@@ -17,6 +17,7 @@
 #include "hw/misc/autovsoc-otp.h"
 #include "hw/misc/autovsoc-trng.h"
 #include "hw/misc/autovsoc-secdebug.h"
+#include "hw/misc/autovsoc-hsm.h"
 #include "qom/object.h"
 
 #define TYPE_AUTOVSOC_V1_SOC "autovsoc-v1-soc"
@@ -40,6 +41,7 @@ struct AutoVSocV1State {
     AutoVSocOtpState otp;
     AutoVSocTrngState trng;
     AutoVSocSecdebugState secdebug;
+    AutoVSocHsmState hsm;
     DeviceState *dma;
 };
 

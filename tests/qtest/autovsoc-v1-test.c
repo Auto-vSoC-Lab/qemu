@@ -769,6 +769,164 @@ static void test_secdebug(void)
     qtest_quit(qts);
 }
 
+static void mem_write_bytes(QTestState *qts, uint64_t addr,
+                            const uint8_t *buf, size_t len)
+{
+    size_t i;
+
+    for (i = 0; i < len; i++) {
+        qtest_writeb(qts, addr + i, buf[i]);
+    }
+}
+
+static void mem_read_bytes(QTestState *qts, uint64_t addr,
+                           uint8_t *buf, size_t len)
+{
+    size_t i;
+
+    for (i = 0; i < len; i++) {
+        buf[i] = qtest_readb(qts, addr + i);
+    }
+}
+
+static void test_hsm(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    const uintptr_t hsm = 0x24000000;
+    const uint64_t scratch = 0x80020000;
+    static const uint8_t sha_abc[32] = {
+        0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea,
+        0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23,
+        0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c,
+        0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad,
+    };
+    static const uint8_t hmac_4231_1[32] = {
+        0xb0, 0x34, 0x4c, 0x61, 0xd8, 0xdb, 0x38, 0x53,
+        0x5c, 0xa8, 0xaf, 0xce, 0xaf, 0x0b, 0xf1, 0x2b,
+        0x88, 0x1d, 0xc2, 0x00, 0xc9, 0x83, 0x3d, 0xa7,
+        0x26, 0xe9, 0x37, 0x6c, 0x2e, 0x32, 0xcf, 0xf7,
+    };
+    static const uint8_t aes_key[16] = {
+        0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6,
+        0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c,
+    };
+    static const uint8_t aes_iv[16] = {
+        0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7,
+        0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff,
+    };
+    static const uint8_t aes_pt[16] = {
+        0x6b, 0xc1, 0xbe, 0xe2, 0x2e, 0x40, 0x9f, 0x96,
+        0xe9, 0x3d, 0x7e, 0x11, 0x73, 0x93, 0x17, 0x2a,
+    };
+    static const uint8_t aes_ct[16] = {
+        0x87, 0x4d, 0x61, 0x91, 0xb6, 0x20, 0xe3, 0x26,
+        0x1b, 0xef, 0x68, 0x64, 0x99, 0x0d, 0xb6, 0xce,
+    };
+    static const uint8_t cmac_tag[16] = {
+        0x07, 0x0a, 0x16, 0xb4, 0x6b, 0x4d, 0x41, 0x44,
+        0xf7, 0x9b, 0xdd, 0x9d, 0xd0, 0x4a, 0x28, 0x7c,
+    };
+    uint8_t key20[20];
+    uint8_t got[32];
+    uint32_t cap;
+
+    cap = qtest_readl(qts, hsm + 0x04);
+    g_assert_cmphex(cap & 0x1f, ==, 0x1f);
+
+    /* LOAD_KEY slot 1 = 20 x 0x0b */
+    memset(key20, 0x0b, sizeof(key20));
+    mem_write_bytes(qts, scratch, key20, sizeof(key20));
+    qtest_writel(qts, hsm + 0x14, (uint32_t)scratch);
+    qtest_writel(qts, hsm + 0x1c, sizeof(key20));
+    qtest_writel(qts, hsm + 0x20, 1);
+    qtest_writel(qts, hsm + 0x10, 7);
+    g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 0);
+    qtest_writel(qts, hsm + 0x34, 7);
+
+    /* SHA-256("abc") */
+    mem_write_bytes(qts, scratch, (const uint8_t *)"abc", 3);
+    qtest_writel(qts, hsm + 0x14, (uint32_t)scratch);
+    qtest_writel(qts, hsm + 0x18, (uint32_t)(scratch + 0x100));
+    qtest_writel(qts, hsm + 0x1c, 3);
+    qtest_writel(qts, hsm + 0x10, 1);
+    g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 0);
+    g_assert_true(qtest_readl(qts, hsm + 0x2c) & 1);
+    mem_read_bytes(qts, scratch + 0x100, got, 32);
+    g_assert_true(memcmp(got, sha_abc, 32) == 0);
+    qtest_writel(qts, hsm + 0x34, 7);
+
+    /* HMAC-SHA256 RFC 4231 case 1 */
+    mem_write_bytes(qts, scratch, (const uint8_t *)"Hi There", 8);
+    qtest_writel(qts, hsm + 0x14, (uint32_t)scratch);
+    qtest_writel(qts, hsm + 0x18, (uint32_t)(scratch + 0x100));
+    qtest_writel(qts, hsm + 0x1c, 8);
+    qtest_writel(qts, hsm + 0x20, 1);
+    qtest_writel(qts, hsm + 0x10, 2);
+    g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 0);
+    mem_read_bytes(qts, scratch + 0x100, got, 32);
+    g_assert_true(memcmp(got, hmac_4231_1, 32) == 0);
+    qtest_writel(qts, hsm + 0x34, 7);
+
+    /* LOAD_KEY slot 2 = AES-128 key */
+    mem_write_bytes(qts, scratch, aes_key, 16);
+    qtest_writel(qts, hsm + 0x14, (uint32_t)scratch);
+    qtest_writel(qts, hsm + 0x1c, 16);
+    qtest_writel(qts, hsm + 0x20, 2);
+    qtest_writel(qts, hsm + 0x10, 7);
+    g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 0);
+    qtest_writel(qts, hsm + 0x34, 7);
+
+    /* AES-128-CTR encrypt (IV at SOURCE + LENGTH) */
+    mem_write_bytes(qts, scratch, aes_pt, 16);
+    mem_write_bytes(qts, scratch + 16, aes_iv, 16);
+    qtest_writel(qts, hsm + 0x14, (uint32_t)scratch);
+    qtest_writel(qts, hsm + 0x18, (uint32_t)(scratch + 0x100));
+    qtest_writel(qts, hsm + 0x1c, 16);
+    qtest_writel(qts, hsm + 0x20, 2);
+    qtest_writel(qts, hsm + 0x10, 3);
+    g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 0);
+    mem_read_bytes(qts, scratch + 0x100, got, 16);
+    g_assert_true(memcmp(got, aes_ct, 16) == 0);
+    qtest_writel(qts, hsm + 0x34, 7);
+
+    /* AES-128-CTR decrypt */
+    mem_write_bytes(qts, scratch + 0x200, aes_ct, 16);
+    mem_write_bytes(qts, scratch + 0x210, aes_iv, 16);
+    qtest_writel(qts, hsm + 0x14, (uint32_t)(scratch + 0x200));
+    qtest_writel(qts, hsm + 0x18, (uint32_t)(scratch + 0x300));
+    qtest_writel(qts, hsm + 0x1c, 16);
+    qtest_writel(qts, hsm + 0x10, 4);
+    g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 0);
+    mem_read_bytes(qts, scratch + 0x300, got, 16);
+    g_assert_true(memcmp(got, aes_pt, 16) == 0);
+    qtest_writel(qts, hsm + 0x34, 7);
+
+    /* AES-CMAC RFC 4493 example 2 */
+    mem_write_bytes(qts, scratch, aes_pt, 16);
+    qtest_writel(qts, hsm + 0x14, (uint32_t)scratch);
+    qtest_writel(qts, hsm + 0x18, (uint32_t)(scratch + 0x100));
+    qtest_writel(qts, hsm + 0x1c, 16);
+    qtest_writel(qts, hsm + 0x20, 2);
+    qtest_writel(qts, hsm + 0x10, 5);
+    g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 0);
+    mem_read_bytes(qts, scratch + 0x100, got, 16);
+    g_assert_true(memcmp(got, cmac_tag, 16) == 0);
+    qtest_writel(qts, hsm + 0x34, 7);
+
+    /* Bad key slot -> error IRQ status */
+    qtest_writel(qts, hsm + 0x20, 15);
+    qtest_writel(qts, hsm + 0x10, 2);
+    g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 2);
+    g_assert_true(qtest_readl(qts, hsm + 0x2c) & 2);
+    qtest_writel(qts, hsm + 0x34, 7);
+
+    if (!(cap & 0x20)) {
+        g_test_message("ECDSA P-256 unsupported: no QEMU akcipher backend");
+    }
+
+    qtest_quit(qts);
+}
+
 static void wait_for_byte(QTestState *qts, uint64_t addr, uint8_t expected)
 {
     unsigned int i;
@@ -879,6 +1037,7 @@ int main(int argc, char **argv)
     qtest_add_func("autovsoc-v1/otp", test_otp);
     qtest_add_func("autovsoc-v1/trng", test_trng);
     qtest_add_func("autovsoc-v1/secdebug", test_secdebug);
+    qtest_add_func("autovsoc-v1/hsm", test_hsm);
     /* firewall check lives in cpu-probe (APP probe reads denied sec SRAM) */
 
     return g_test_run();

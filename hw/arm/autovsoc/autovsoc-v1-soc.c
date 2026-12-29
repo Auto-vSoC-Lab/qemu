@@ -24,6 +24,7 @@
 #include "hw/misc/autovsoc-otp.h"
 #include "hw/misc/autovsoc-trng.h"
 #include "hw/misc/autovsoc-secdebug.h"
+#include "hw/misc/autovsoc-hsm.h"
 #include "hw/i2c/designware_i2c.h"
 #include "hw/net/lan9118.h"
 #include "hw/net/xlnx-versal-canfd.h"
@@ -57,6 +58,7 @@ static void autovsoc_v1_soc_init(Object *obj)
     object_initialize_child(obj, "trng", &s->trng, TYPE_AUTOVSOC_TRNG);
     object_initialize_child(obj, "secdebug", &s->secdebug,
                             TYPE_AUTOVSOC_SECDEBUG);
+    object_initialize_child(obj, "hsm", &s->hsm, TYPE_AUTOVSOC_HSM);
 }
 
 static void autovsoc_v1_soc_reset_domain(AutoVSocV1State *s,
@@ -312,6 +314,20 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->secdebug), 0,
                     AUTOVSOC_V1_SECDEBUG_BASE);
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->hsm), &local_err)) {
+        error_propagate(errp, local_err);
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->hsm), 0, AUTOVSOC_V1_HSM_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->hsm), AUTOVSOC_HSM_IRQ_DONE,
+                       autovsoc_m85_domain_irq(&s->sec,
+                                               AUTOVSOC_V1_NVIC_SEC_HSM_DONE));
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->hsm), AUTOVSOC_HSM_IRQ_ERR,
+                       autovsoc_m85_domain_irq(&s->sec,
+                                               AUTOVSOC_V1_NVIC_SEC_HSM_ERR));
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->hsm), AUTOVSOC_HSM_IRQ_ALERT,
+                       autovsoc_m85_domain_irq(&s->sec,
+                                               AUTOVSOC_V1_NVIC_SEC_ALERT));
 
     qdev_prop_set_chr(DEVICE(&s->uart0), "chardev", serial_hd(0));
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->uart0), &local_err)) {
