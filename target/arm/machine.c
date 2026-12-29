@@ -995,6 +995,31 @@ static const VMStateDescription vmstate_fpmr = {
     },
 };
 
+static bool ras_records_needed(void *opaque)
+{
+    ARMCPU *cpu = opaque;
+
+    return cpu->has_ras_records;
+}
+
+static const VMStateDescription vmstate_ras_records = {
+    .name = "cpu/ras-records",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = ras_records_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT64(env.cp15.ras_errselr_el1, ARMCPU),
+        VMSTATE_UINT64_ARRAY(env.cp15.ras_status, ARMCPU, ARM_RAS_MAX_RECORDS),
+        VMSTATE_UINT64_ARRAY(env.cp15.ras_ctlr, ARMCPU, ARM_RAS_MAX_RECORDS),
+        VMSTATE_UINT64_ARRAY(env.cp15.ras_addr, ARMCPU, ARM_RAS_MAX_RECORDS),
+        VMSTATE_UINT64_ARRAY(env.cp15.ras_misc, ARMCPU,
+                             ARM_RAS_MAX_RECORDS * 4),
+        VMSTATE_UINT64_ARRAY(env.cp15.ras_pfgctl, ARMCPU, ARM_RAS_MAX_RECORDS),
+        VMSTATE_UINT64_ARRAY(env.cp15.ras_pfgcdn, ARMCPU, ARM_RAS_MAX_RECORDS),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static bool secure_banked_regs_ok_needed(void *opaque)
 {
     ARMCPU *cpu = opaque;
@@ -1438,6 +1463,7 @@ const VMStateDescription vmstate_arm_cpu = {
         &vmstate_pstate64,
         &vmstate_event,
         &vmstate_fpmr,
+        &vmstate_ras_records,
         &vmstate_secure_banked_regs_ok,
         NULL
     }

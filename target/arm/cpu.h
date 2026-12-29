@@ -239,6 +239,8 @@ typedef enum {
     HALT_WFE
 } ARMHaltReason;
 
+#define ARM_RAS_MAX_RECORDS 2
+
 typedef struct CPUArchState {
     /* Regs for current mode.  */
     uint32_t regs[16];
@@ -578,6 +580,24 @@ typedef struct CPUArchState {
         uint64_t mecid_rl_a_el3;
         uint64_t vmecid_p_el2;
         uint64_t vmecid_a_el2;
+
+        /* MPAM registers */
+        uint64_t mpam3_el3;
+        uint64_t mpam2_el2;
+        uint64_t mpam1_el1;
+        uint64_t mpam0_el1;
+        uint64_t mpamhcr_el2;
+        uint64_t mpamvpm[8];
+        uint64_t mpamvpmv_el2;
+
+        /* RAS error record state */
+        uint64_t ras_errselr_el1;
+        uint64_t ras_status[ARM_RAS_MAX_RECORDS];
+        uint64_t ras_ctlr[ARM_RAS_MAX_RECORDS];
+        uint64_t ras_addr[ARM_RAS_MAX_RECORDS];
+        uint64_t ras_misc[ARM_RAS_MAX_RECORDS * 4];
+        uint64_t ras_pfgctl[ARM_RAS_MAX_RECORDS];
+        uint64_t ras_pfgcdn[ARM_RAS_MAX_RECORDS];
     } cp15;
 
     struct {
@@ -1024,6 +1044,10 @@ struct ArchCPU {
     bool has_el3;
     /* CPU has PMU (Performance Monitor Unit) */
     bool has_pmu;
+    /* CPU model supports the TCG MPAM implementation */
+    bool has_mpam;
+    /* CPU model supports the TCG RAS error-record implementation */
+    bool has_ras_records;
     /* CPU has VFP */
     bool has_vfp;
     /* CPU has 32 VFP registers */
@@ -1152,7 +1176,9 @@ struct ArchCPU {
     bool prop_pauth;
     bool prop_pauth_impdef;
     bool prop_pauth_qarma3;
+    bool prop_pauth_qarma3_set;
     bool prop_pauth_qarma5;
+    bool pauth_default_qarma3;
     bool prop_lpa2;
 
     /*

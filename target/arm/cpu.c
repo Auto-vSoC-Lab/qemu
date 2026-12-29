@@ -2343,7 +2343,9 @@ static void arm_cpu_realizefn(DeviceState *dev, Error **errp)
         FIELD_DP64_IDREG(isar, ID_AA64PFR0, AMU, 0);
         FIELD_DP32_IDREG(isar, ID_PFR0, AMU, 0);
         /* FEAT_MPAM (Memory Partitioning and Monitoring Extension) */
-        FIELD_DP64_IDREG(isar, ID_AA64PFR0, MPAM, 0);
+        if (!cpu->has_mpam) {
+            FIELD_DP64_IDREG(isar, ID_AA64PFR0, MPAM, 0);
+        }
     }
 
     /* MPU can be configured out of a PMSA CPU either by setting has-mpu

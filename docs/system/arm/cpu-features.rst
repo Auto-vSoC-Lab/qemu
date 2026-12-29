@@ -231,15 +231,18 @@ Below is the list of TCG VCPU features and their descriptions.
 
 ``pauth-qarma3``
   When ``pauth`` is enabled, select the architected QARMA3 algorithm.
+  On the ``cortex-a720ae`` CPU type this property defaults to on.
 
 ``pauth-qarma5``
   When ``pauth`` is enabled, select the architected QARMA5 algorithm.
 
 Without ``pauth-impdef``, ``pauth-qarma3`` or ``pauth-qarma5`` enabled,
-the QEMU impdef algorithm is used.  The architected QARMA5
-and QARMA3 algorithms have good cryptographic properties, but can
-be quite slow to emulate.  The impdef algorithm used by QEMU is
-non-cryptographic but significantly faster.
+the default algorithm is model-specific: ``cortex-a720ae`` uses QARMA3;
+other TCG CPUs use the QEMU impdef algorithm (older machine types may
+retain QARMA5 for compatibility).  The architected QARMA5 and QARMA3
+algorithms have good cryptographic properties, but can be quite slow to
+emulate.  The impdef algorithm used by QEMU is non-cryptographic but
+significantly faster.
 
 SVE CPU Properties
 ==================

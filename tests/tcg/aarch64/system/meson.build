@@ -85,6 +85,11 @@ tests += {
                   '-semihosting-config', 'enable=on,arg=2',
                   qemu_base_args]
   },
+  'a720ae-id.c': {
+    'cflags': cflags,
+    'qemu_args': ['-M', 'virt,secure=on,virtualization=on,mte=on,gic-version=3',
+                  '-cpu', 'cortex-a720ae', qemu_base_args],
+  },
 }
 
 tests += {
@@ -93,6 +98,38 @@ tests += {
     'cflags': cflags,
     'qemu_args': ['-M', 'virt', '-cpu', 'max,pauth-qarma5=on', qemu_base_args],
   }
+}
+
+tests += {
+  'pauth-3-qarma3.c': {
+    'cc_feat': 'v8.3',
+    'cflags': cflags,
+    'qemu_args': ['-M', 'virt', '-cpu', 'cortex-a720ae', qemu_base_args],
+  }
+}
+
+tests += {
+  'a720ae-sve.c': {
+    'cc_feat': 'sve',
+    'cflags': cflags,
+    'qemu_args': ['-M', 'virt', '-cpu', 'cortex-a720ae', qemu_base_args],
+  },
+  'a720ae-mte-nomte.c': {
+    'cflags': cflags,
+    'qemu_args': ['-M', 'virt', '-cpu', 'cortex-a720ae', qemu_base_args],
+  },
+  'a720ae-mpam.c': {
+    'cflags': cflags,
+    'qemu_args': ['-M', 'virt', '-cpu', 'cortex-a720ae', qemu_base_args],
+  },
+  'a720ae-ras.c': {
+    'cflags': cflags,
+    'qemu_args': ['-M', 'virt', '-cpu', 'cortex-a720ae', qemu_base_args],
+  },
+  'a720ae-pmu.c': {
+    'cflags': cflags,
+    'qemu_args': ['-M', 'virt', '-cpu', 'cortex-a720ae', qemu_base_args],
+  },
 }
 
 tests += {

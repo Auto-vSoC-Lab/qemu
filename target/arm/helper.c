@@ -4806,6 +4806,11 @@ static void disr_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t val)
  * is higher priority than FGT-to-EL2 so we do not need to list them
  * in order to check for an FGT.
  */
+static uint64_t ras_idr_read(CPUARMState *env, const ARMCPRegInfo *ri)
+{
+    return env_archcpu(env)->has_ras_records ? ARM_RAS_MAX_RECORDS : 0;
+}
+
 static const ARMCPRegInfo minimal_ras_reginfo[] = {
     { .name = "DISR_EL1", .state = ARM_CP_STATE_BOTH,
       .opc0 = 3, .opc1 = 0, .crn = 12, .crm = 1, .opc2 = 1,
@@ -4815,7 +4820,7 @@ static const ARMCPRegInfo minimal_ras_reginfo[] = {
       .opc0 = 3, .opc1 = 0, .crn = 5, .crm = 3, .opc2 = 0,
       .access = PL1_R, .accessfn = access_terr,
       .fgt = FGT_ERRIDR_EL1,
-      .type = ARM_CP_CONST, .resetvalue = 0 },
+      .type = ARM_CP_NO_RAW, .readfn = ras_idr_read },
     { .name = "VDISR_EL2", .state = ARM_CP_STATE_BOTH,
       .opc0 = 3, .opc1 = 4, .crn = 12, .crm = 1, .opc2 = 1,
       .nv2_redirect_offset = 0x500,
@@ -4824,6 +4829,322 @@ static const ARMCPRegInfo minimal_ras_reginfo[] = {
       .opc0 = 3, .opc1 = 4, .crn = 5, .crm = 2, .opc2 = 3,
       .nv2_redirect_offset = 0x508,
       .access = PL2_RW, .fieldoffset = offsetof(CPUARMState, cp15.vsesr_el2) },
+};
+
+/* RAS v1.1 error-record register set (TRM Issue 03 r0p1). */
+static bool ras_selected_index(CPUARMState *env, unsigned *idx)
+{
+    *idx = env->cp15.ras_errselr_el1 & 0x1;
+    return env_archcpu(env)->has_ras_records && *idx < ARM_RAS_MAX_RECORDS;
+}
+
+static uint64_t ras_errselr_read(CPUARMState *env, const ARMCPRegInfo *ri)
+{
+    return env->cp15.ras_errselr_el1;
+}
+
+static void ras_errselr_write(CPUARMState *env, const ARMCPRegInfo *ri,
+                              uint64_t value)
+{
+    /* ERRSELR_EL1.SEL is a single bit for the two CA720AE records. */
+    env->cp15.ras_errselr_el1 = value & 0x1;
+}
+
+static uint64_t ras_status_read(CPUARMState *env, const ARMCPRegInfo *ri)
+{
+    unsigned idx;
+
+    return ras_selected_index(env, &idx) ? env->cp15.ras_status[idx] : 0;
+}
+
+static void ras_status_write(CPUARMState *env, const ARMCPRegInfo *ri,
+                             uint64_t value)
+{
+    unsigned idx;
+
+    if (ras_selected_index(env, &idx)) {
+        env->cp15.ras_status[idx] = value;
+    }
+}
+
+static uint64_t ras_ctlr_read(CPUARMState *env, const ARMCPRegInfo *ri)
+{
+    unsigned idx;
+
+    return ras_selected_index(env, &idx) ? env->cp15.ras_ctlr[idx] : 0;
+}
+
+static void ras_ctlr_write(CPUARMState *env, const ARMCPRegInfo *ri,
+                           uint64_t value)
+{
+    unsigned idx;
+
+    if (ras_selected_index(env, &idx)) {
+        env->cp15.ras_ctlr[idx] = value;
+    }
+}
+
+static uint64_t ras_addr_read(CPUARMState *env, const ARMCPRegInfo *ri)
+{
+    unsigned idx;
+
+    return ras_selected_index(env, &idx) ? env->cp15.ras_addr[idx] : 0;
+}
+
+static void ras_addr_write(CPUARMState *env, const ARMCPRegInfo *ri,
+                           uint64_t value)
+{
+    unsigned idx;
+
+    if (ras_selected_index(env, &idx)) {
+        env->cp15.ras_addr[idx] = value;
+    }
+}
+
+static uint64_t ras_misc_read(CPUARMState *env, const ARMCPRegInfo *ri)
+{
+    unsigned idx;
+
+    return ras_selected_index(env, &idx) ?
+        env->cp15.ras_misc[idx * 4 + (ri->opc2 & 3)] : 0;
+}
+
+static void ras_misc_write(CPUARMState *env, const ARMCPRegInfo *ri,
+                           uint64_t value)
+{
+    unsigned idx;
+
+    if (ras_selected_index(env, &idx)) {
+        env->cp15.ras_misc[idx * 4 + (ri->opc2 & 3)] = value;
+    }
+}
+
+static uint64_t ras_pfgctl_read(CPUARMState *env, const ARMCPRegInfo *ri)
+{
+    unsigned idx;
+
+    return ras_selected_index(env, &idx) ? env->cp15.ras_pfgctl[idx] : 0;
+}
+
+static void ras_pfgctl_write(CPUARMState *env, const ARMCPRegInfo *ri,
+                             uint64_t value)
+{
+    unsigned idx;
+
+    if (ras_selected_index(env, &idx)) {
+        env->cp15.ras_pfgctl[idx] = value;
+    }
+}
+
+static uint64_t ras_pfgcdn_read(CPUARMState *env, const ARMCPRegInfo *ri)
+{
+    unsigned idx;
+
+    return ras_selected_index(env, &idx) ? env->cp15.ras_pfgcdn[idx] : 0;
+}
+
+static void ras_pfgcdn_write(CPUARMState *env, const ARMCPRegInfo *ri,
+                             uint64_t value)
+{
+    unsigned idx;
+
+    if (ras_selected_index(env, &idx)) {
+        env->cp15.ras_pfgcdn[idx] = value;
+    }
+}
+
+static const ARMCPRegInfo ras_err_record_reginfo[] = {
+    { .name = "ERRSELR_EL1", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 0, .crn = 5, .crm = 3, .opc2 = 1,
+      .access = PL1_RW, .accessfn = access_terr,
+      .type = ARM_CP_NO_RAW, .readfn = ras_errselr_read,
+      .writefn = ras_errselr_write },
+    { .name = "ERXFR_EL1", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 0, .crn = 5, .crm = 4, .opc2 = 0,
+      .access = PL1_R, .accessfn = access_terr,
+      .type = ARM_CP_CONST, .resetvalue = 0x0010a9a2ULL },
+    { .name = "ERXCTLR_EL1", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 0, .crn = 5, .crm = 4, .opc2 = 1,
+      .access = PL1_RW, .accessfn = access_terr,
+      .type = ARM_CP_NO_RAW, .readfn = ras_ctlr_read,
+      .writefn = ras_ctlr_write },
+    { .name = "ERXSTATUS_EL1", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 0, .crn = 5, .crm = 4, .opc2 = 2,
+      .access = PL1_RW, .accessfn = access_terr,
+      .type = ARM_CP_NO_RAW, .readfn = ras_status_read,
+      .writefn = ras_status_write },
+    { .name = "ERXADDR_EL1", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 0, .crn = 5, .crm = 4, .opc2 = 3,
+      .access = PL1_RW, .accessfn = access_terr,
+      .type = ARM_CP_NO_RAW, .readfn = ras_addr_read,
+      .writefn = ras_addr_write },
+    { .name = "ERXPFGF_EL1", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 0, .crn = 5, .crm = 4, .opc2 = 4,
+      .access = PL1_R, .accessfn = access_terr,
+      .type = ARM_CP_CONST, .resetvalue = 0x40000062ULL },
+    { .name = "ERXPFGCTL_EL1", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 0, .crn = 5, .crm = 4, .opc2 = 5,
+      .access = PL1_RW, .accessfn = access_terr,
+      .type = ARM_CP_NO_RAW, .readfn = ras_pfgctl_read,
+      .writefn = ras_pfgctl_write },
+    { .name = "ERXPFGCDN_EL1", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 0, .crn = 5, .crm = 4, .opc2 = 6,
+      .access = PL1_RW, .accessfn = access_terr,
+      .type = ARM_CP_NO_RAW, .readfn = ras_pfgcdn_read,
+      .writefn = ras_pfgcdn_write },
+    { .name = "ERXMISC0_EL1", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 0, .crn = 5, .crm = 5, .opc2 = 0,
+      .access = PL1_RW, .accessfn = access_terr,
+      .type = ARM_CP_NO_RAW, .readfn = ras_misc_read,
+      .writefn = ras_misc_write },
+    { .name = "ERXMISC1_EL1", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 0, .crn = 5, .crm = 5, .opc2 = 1,
+      .access = PL1_RW, .accessfn = access_terr,
+      .type = ARM_CP_NO_RAW, .readfn = ras_misc_read,
+      .writefn = ras_misc_write },
+    { .name = "ERXMISC2_EL1", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 0, .crn = 5, .crm = 5, .opc2 = 2,
+      .access = PL1_RW, .accessfn = access_terr,
+      .type = ARM_CP_NO_RAW, .readfn = ras_misc_read,
+      .writefn = ras_misc_write },
+    { .name = "ERXMISC3_EL1", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 0, .crn = 5, .crm = 5, .opc2 = 3,
+      .access = PL1_RW, .accessfn = access_terr,
+      .type = ARM_CP_NO_RAW, .readfn = ras_misc_read,
+      .writefn = ras_misc_write },
+    { .name = "ERXGSR_EL1", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 0, .crn = 5, .crm = 3, .opc2 = 2,
+      .access = PL1_R, .accessfn = access_terr,
+      .type = ARM_CP_CONST, .resetvalue = 0 },
+};
+
+/*
+ * MPAM CPU architectural layer (TRM Issue 03 r0p1).
+ * Only the system register interface and access/trap controls are modeled;
+ * MPAM MSC resources, partitioning and monitoring are separate devices.
+ */
+#define MPAM3_EL3_TRAPLOWER BIT_ULL(62)
+#define MPAM_MPAMIDR_EL1 (0x240000010006003fULL)
+
+static CPAccessResult access_mpam_traplower(CPUARMState *env,
+                                            const ARMCPRegInfo *ri,
+                                            bool isread)
+{
+    if (arm_feature(env, ARM_FEATURE_EL3) &&
+        arm_current_el(env) < 3 &&
+        (env->cp15.mpam3_el3 & MPAM3_EL3_TRAPLOWER)) {
+        return CP_ACCESS_TRAP_EL3;
+    }
+    return CP_ACCESS_OK;
+}
+
+static CPAccessResult access_mpam0(CPUARMState *env, const ARMCPRegInfo *ri,
+                                   bool isread)
+{
+    CPAccessResult res = access_mpam_traplower(env, ri, isread);
+
+    if (res != CP_ACCESS_OK) {
+        return res;
+    }
+    if (arm_current_el(env) == 1 && arm_is_el2_enabled(env) &&
+        (env->cp15.mpam2_el2 & BIT_ULL(49))) {
+        return CP_ACCESS_TRAP_EL2;
+    }
+    return CP_ACCESS_OK;
+}
+
+static CPAccessResult access_mpam1(CPUARMState *env, const ARMCPRegInfo *ri,
+                                   bool isread)
+{
+    CPAccessResult res = access_mpam_traplower(env, ri, isread);
+
+    if (res != CP_ACCESS_OK) {
+        return res;
+    }
+    if (arm_current_el(env) == 1 && arm_is_el2_enabled(env) &&
+        (env->cp15.mpam2_el2 & BIT_ULL(48))) {
+        return CP_ACCESS_TRAP_EL2;
+    }
+    return CP_ACCESS_OK;
+}
+
+static CPAccessResult access_mpamidr(CPUARMState *env, const ARMCPRegInfo *ri,
+                                     bool isread)
+{
+    CPAccessResult res = access_mpam_traplower(env, ri, isread);
+
+    if (res != CP_ACCESS_OK) {
+        return res;
+    }
+    if (arm_current_el(env) <= 1 && arm_is_el2_enabled(env) &&
+        (env->cp15.mpamhcr_el2 & BIT_ULL(31))) {
+        return CP_ACCESS_TRAP_EL2;
+    }
+    return CP_ACCESS_OK;
+}
+
+static const ARMCPRegInfo mpam_reginfo[] = {
+    { .name = "MPAM3_EL3", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 6, .crn = 10, .crm = 5, .opc2 = 0,
+      .access = PL3_RW,
+      .fieldoffset = offsetof(CPUARMState, cp15.mpam3_el3),
+      .resetvalue = MPAM3_EL3_TRAPLOWER },
+    { .name = "MPAM2_EL2", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 4, .crn = 10, .crm = 5, .opc2 = 0,
+      .access = PL2_RW, .accessfn = access_mpam_traplower,
+      .fieldoffset = offsetof(CPUARMState, cp15.mpam2_el2) },
+    { .name = "MPAM1_EL1", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 0, .crn = 10, .crm = 5, .opc2 = 0,
+      .access = PL1_RW, .accessfn = access_mpam1,
+      .fieldoffset = offsetof(CPUARMState, cp15.mpam1_el1) },
+    { .name = "MPAM0_EL1", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 0, .crn = 10, .crm = 5, .opc2 = 1,
+      .access = PL1_RW, .accessfn = access_mpam0,
+      .fieldoffset = offsetof(CPUARMState, cp15.mpam0_el1) },
+    { .name = "MPAMIDR_EL1", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 0, .crn = 10, .crm = 4, .opc2 = 4,
+      .access = PL1_R, .accessfn = access_mpamidr,
+      .type = ARM_CP_CONST, .resetvalue = MPAM_MPAMIDR_EL1 },
+    { .name = "MPAMHCR_EL2", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 4, .crn = 10, .crm = 4, .opc2 = 0,
+      .access = PL2_RW, .accessfn = access_mpam_traplower,
+      .fieldoffset = offsetof(CPUARMState, cp15.mpamhcr_el2) },
+    { .name = "MPAMVPMV_EL2", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 4, .crn = 10, .crm = 4, .opc2 = 1,
+      .access = PL2_RW, .accessfn = access_mpam_traplower,
+      .fieldoffset = offsetof(CPUARMState, cp15.mpamvpmv_el2) },
+    { .name = "MPAMVPM0_EL2", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 4, .crn = 10, .crm = 6, .opc2 = 0,
+      .access = PL2_RW, .accessfn = access_mpam_traplower,
+      .fieldoffset = offsetof(CPUARMState, cp15.mpamvpm[0]) },
+    { .name = "MPAMVPM1_EL2", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 4, .crn = 10, .crm = 6, .opc2 = 1,
+      .access = PL2_RW, .accessfn = access_mpam_traplower,
+      .fieldoffset = offsetof(CPUARMState, cp15.mpamvpm[1]) },
+    { .name = "MPAMVPM2_EL2", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 4, .crn = 10, .crm = 6, .opc2 = 2,
+      .access = PL2_RW, .accessfn = access_mpam_traplower,
+      .fieldoffset = offsetof(CPUARMState, cp15.mpamvpm[2]) },
+    { .name = "MPAMVPM3_EL2", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 4, .crn = 10, .crm = 6, .opc2 = 3,
+      .access = PL2_RW, .accessfn = access_mpam_traplower,
+      .fieldoffset = offsetof(CPUARMState, cp15.mpamvpm[3]) },
+    { .name = "MPAMVPM4_EL2", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 4, .crn = 10, .crm = 6, .opc2 = 4,
+      .access = PL2_RW, .accessfn = access_mpam_traplower,
+      .fieldoffset = offsetof(CPUARMState, cp15.mpamvpm[4]) },
+    { .name = "MPAMVPM5_EL2", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 4, .crn = 10, .crm = 6, .opc2 = 5,
+      .access = PL2_RW, .accessfn = access_mpam_traplower,
+      .fieldoffset = offsetof(CPUARMState, cp15.mpamvpm[5]) },
+    { .name = "MPAMVPM6_EL2", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 4, .crn = 10, .crm = 6, .opc2 = 6,
+      .access = PL2_RW, .accessfn = access_mpam_traplower,
+      .fieldoffset = offsetof(CPUARMState, cp15.mpamvpm[6]) },
+    { .name = "MPAMVPM7_EL2", .state = ARM_CP_STATE_AA64,
+      .opc0 = 3, .opc1 = 4, .crn = 10, .crm = 6, .opc2 = 7,
+      .access = PL2_RW, .accessfn = access_mpam_traplower,
+      .fieldoffset = offsetof(CPUARMState, cp15.mpamvpm[7]) },
 };
 
 /*
@@ -7761,6 +8082,12 @@ void register_cp_regs_for_features(ARMCPU *cpu)
     }
     if (cpu_isar_feature(any_ras, cpu)) {
         define_arm_cp_regs(cpu, minimal_ras_reginfo);
+        if (cpu->has_ras_records) {
+            define_arm_cp_regs(cpu, ras_err_record_reginfo);
+        }
+    }
+    if (cpu_isar_feature(aa64_mpam, cpu)) {
+        define_arm_cp_regs(cpu, mpam_reginfo);
     }
 
     if (cpu_isar_feature(aa64_vh, cpu) ||

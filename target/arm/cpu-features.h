@@ -1158,6 +1158,16 @@ static inline bool isar_feature_aa64_sel2(const ARMISARegisters *id)
     return FIELD_EX64_IDREG(id, ID_AA64PFR0, SEL2) != 0;
 }
 
+static inline bool isar_feature_aa64_mpam(const ARMISARegisters *id)
+{
+    return FIELD_EX64_IDREG(id, ID_AA64PFR0, MPAM) != 0;
+}
+
+static inline bool isar_feature_aa64_mpam_frac(const ARMISARegisters *id)
+{
+    return FIELD_EX64_IDREG(id, ID_AA64PFR1, MPAM_FRAC) != 0;
+}
+
 static inline bool isar_feature_aa64_rme(const ARMISARegisters *id)
 {
     return FIELD_EX64_IDREG(id, ID_AA64PFR0, RME) != 0;

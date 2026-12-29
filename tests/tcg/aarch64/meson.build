@@ -171,6 +171,56 @@ tests += {
   '../multiarch/arm-compat-semi/semihosting.c': {'cflags': semihosting_cflags},
 }
 
+# Cortex-A720AE variants (reuse the binaries built above; unique test names)
+cpu_a720ae = ['-cpu', 'cortex-a720ae']
+tests += {
+  'lse2-fault.c': {
+    'test_name': 'lse2-fault-a720ae', 'qemu_args': cpu_a720ae,
+  },
+  'pauth-1.c': {
+    'test_name': 'pauth-1-a720ae', 'qemu_args': cpu_a720ae,
+  },
+  'pauth-2.c': {
+    'test_name': 'pauth-2-a720ae', 'qemu_args': cpu_a720ae,
+  },
+  'bti-1.c': {
+    'test_name': 'bti-1-a720ae', 'qemu_args': cpu_a720ae,
+  },
+  'bti-2.c': {
+    'test_name': 'bti-2-a720ae', 'qemu_args': cpu_a720ae,
+  },
+  'bti-3.c': {
+    'test_name': 'bti-3-a720ae', 'qemu_args': cpu_a720ae,
+  },
+  'mte-1.c': {'test_name': 'mte-1-a720ae', 'qemu_args': cpu_a720ae},
+  'mte-2.c': {'test_name': 'mte-2-a720ae', 'qemu_args': cpu_a720ae},
+  'mte-3.c': {'test_name': 'mte-3-a720ae', 'qemu_args': cpu_a720ae},
+  'mte-4.c': {'test_name': 'mte-4-a720ae', 'qemu_args': cpu_a720ae},
+  'mte-5.c': {'test_name': 'mte-5-a720ae', 'qemu_args': cpu_a720ae},
+  'mte-6.c': {'test_name': 'mte-6-a720ae', 'qemu_args': cpu_a720ae},
+  'mte-7.c': {'test_name': 'mte-7-a720ae', 'qemu_args': cpu_a720ae},
+  'mte-8.c': {'test_name': 'mte-8-a720ae', 'qemu_args': cpu_a720ae},
+  'mte-9.c': {'test_name': 'mte-9-a720ae', 'qemu_args': cpu_a720ae},
+  'sve-ioctls.c': {
+    'test_name': 'sve-ioctls-a720ae', 'qemu_args': cpu_a720ae,
+  },
+  'sve-str.c': {
+    'test_name': 'sve-str-a720ae', 'qemu_args': cpu_a720ae,
+  },
+  'test-826.c': {
+    'test_name': 'test-826-a720ae', 'qemu_args': cpu_a720ae,
+  },
+  'sve-while-ptr.c': {
+    'test_name': 'sve-while-ptr-a720ae', 'qemu_args': cpu_a720ae,
+  },
+  'sve-vec-imm.c': {
+    'test_name': 'sve-vec-imm-a720ae', 'qemu_args': cpu_a720ae,
+  },
+  'test-aes.c': {
+    'test_name': 'test-aes-a720ae', 'qemu_args': cpu_a720ae,
+  },
+}
+
 if 'qemu-aarch64' in emulators
   tcg_tests += {
     'aarch64-linux-user': {
