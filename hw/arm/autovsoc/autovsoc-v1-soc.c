@@ -8,14 +8,18 @@
 #include "qemu/bswap.h"
 #include "qapi/error.h"
 #include "hw/core/cpu.h"
+#include "hw/core/irq.h"
+#include "hw/core/qdev.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/arm/autovsoc/autovsoc-v1-soc.h"
 #include "hw/arm/autovsoc/autovsoc-v1.h"
 #include "system/address-spaces.h"
 #include "system/memory.h"
+#include "system/runstate.h"
 #include "system/system.h"
 #include "hw/char/pl011.h"
 #include "hw/misc/autovsoc-mailbox.h"
+#include "hw/misc/autovsoc-sysctrl.h"
 #include "qom/object.h"
 
 void autovsoc_cpu_reset(void *opaque)
@@ -36,6 +40,55 @@ static void autovsoc_v1_soc_init(Object *obj)
     object_initialize_child(obj, "uart1", &s->uart1, TYPE_PL011);
     object_initialize_child(obj, "mailbox", &s->mailbox,
                             TYPE_AUTOVSOC_V1_MAILBOX);
+    object_initialize_child(obj, "sysctrl", &s->sysctrl,
+                            TYPE_AUTOVSOC_V1_SYSCTRL);
+}
+
+static void autovsoc_v1_soc_reset_domain(AutoVSocV1State *s,
+                                         unsigned int domain)
+{
+    unsigned int i;
+
+    switch (domain) {
+    case AUTOVSOC_RESET_APP:
+        for (i = 0; i < AUTOVSOC_V1_NUM_AP_CPUS; i++) {
+            cpu_reset(CPU(autovsoc_dsu120ae_get_cpu(&s->dsu, i)));
+        }
+        device_cold_reset(DEVICE(&s->dsu.gic));
+        device_cold_reset(DEVICE(&s->uart0));
+        break;
+    case AUTOVSOC_RESET_SAFETY:
+        for (i = 0; i < AUTOVSOC_V1_NUM_R52_CPUS; i++) {
+            cpu_reset(CPU(autovsoc_safety_island_get_cpu(&s->safety, i)));
+        }
+        device_cold_reset(DEVICE(&s->safety.gic));
+        break;
+    case AUTOVSOC_RESET_SCP:
+        cpu_reset(CPU(autovsoc_m85_domain_cpu(&s->scp)));
+        device_cold_reset(DEVICE(&s->scp.armv7m.nvic));
+        device_cold_reset(DEVICE(&s->uart1));
+        break;
+    case AUTOVSOC_RESET_SEC:
+        cpu_reset(CPU(autovsoc_m85_domain_cpu(&s->sec)));
+        device_cold_reset(DEVICE(&s->sec.armv7m.nvic));
+        break;
+    case AUTOVSOC_RESET_SEC_ENG:
+        break;
+    case AUTOVSOC_RESET_SYSTEM:
+        qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
+        break;
+    default:
+        break;
+    }
+}
+
+static void autovsoc_v1_soc_reset_line(void *opaque, int n, int level)
+{
+    AutoVSocV1State *s = opaque;
+
+    if (level) {
+        autovsoc_v1_soc_reset_domain(s, n);
+    }
 }
 
 static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
@@ -98,6 +151,18 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->mailbox), 0,
                     AUTOVSOC_V1_MAILBOX_BASE);
+
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->sysctrl), &local_err)) {
+        error_propagate(errp, local_err);
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->sysctrl), 0,
+                    AUTOVSOC_V1_SYSCTRL_BASE);
+    for (unsigned int i = 0; i < AUTOVSOC_SYSCTRL_NUM_RESETS; i++) {
+        qdev_connect_gpio_out(DEVICE(&s->sysctrl), i,
+                              qemu_allocate_irq(autovsoc_v1_soc_reset_line,
+                                                s, i));
+    }
 
     qdev_prop_set_chr(DEVICE(&s->uart0), "chardev", serial_hd(0));
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->uart0), &local_err)) {

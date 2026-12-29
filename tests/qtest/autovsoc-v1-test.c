@@ -347,6 +347,39 @@ static void test_mailbox(void)
     qtest_quit(qts);
 }
 
+static void test_reset_domains(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    const uintptr_t sysctrl = 0x10000000;
+    const uintptr_t uart1 = 0x20010000;
+
+    qtest_writel(qts, AUTOVSOC_UART0_BASE + PL011_IBRD, 0x1234);
+    qtest_writel(qts, uart1 + PL011_IBRD, 0x5678);
+    g_assert_cmphex(qtest_readl(qts, AUTOVSOC_UART0_BASE + PL011_IBRD),
+                    ==, 0x1234);
+    g_assert_cmphex(qtest_readl(qts, uart1 + PL011_IBRD), ==, 0x5678);
+
+    /* APP reset resets UART0 only */
+    qtest_writel(qts, sysctrl + 0x00, 1);
+    g_assert_cmphex(qtest_readl(qts, AUTOVSOC_UART0_BASE + PL011_IBRD),
+                    ==, 0);
+    g_assert_cmphex(qtest_readl(qts, uart1 + PL011_IBRD), ==, 0x5678);
+    g_assert_cmphex(qtest_readl(qts, sysctrl + 0x04), ==, 1);
+
+    /* SCP reset resets UART1 only */
+    qtest_writel(qts, uart1 + PL011_IBRD, 0x5678);
+    qtest_writel(qts, sysctrl + 0x00, 4);
+    g_assert_cmphex(qtest_readl(qts, uart1 + PL011_IBRD), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, sysctrl + 0x04), ==, 5);
+
+    /* clock enable read/write */
+    qtest_writel(qts, sysctrl + 0x08, 0x5a5a0001);
+    g_assert_cmphex(qtest_readl(qts, sysctrl + 0x08), ==, 0x5a5a0001);
+    g_assert_cmphex(qtest_readl(qts, sysctrl + 0x0c), ==, 0x5a5a0001);
+
+    qtest_quit(qts);
+}
+
 static void wait_for_byte(QTestState *qts, uint64_t addr, uint8_t expected)
 {
     unsigned int i;
@@ -438,6 +471,7 @@ int main(int argc, char **argv)
     qtest_add_func("autovsoc-v1/uart-console", test_uart_console);
     qtest_add_func("autovsoc-v1/gic-topology", test_gic_topology);
     qtest_add_func("autovsoc-v1/mailbox", test_mailbox);
+    qtest_add_func("autovsoc-v1/reset-domains", test_reset_domains);
 
     return g_test_run();
 }
