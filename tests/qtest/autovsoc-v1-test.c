@@ -647,6 +647,40 @@ static void test_eth(void)
     qtest_quit(qts);
 }
 
+static void test_peripherals(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+
+    g_assert_true(qom_has_child(qts, "/machine/soc", "i2c0",
+                                "designware-i2c"));
+    g_assert_true(qom_has_child(qts, "/machine/soc", "spi0", "pl022"));
+    g_assert_true(qom_has_child(qts, "/machine/soc", "gpio0", "pl061"));
+    g_assert_true(qom_has_child(qts, "/machine/soc", "timer0", "sp804"));
+    g_assert_true(qom_has_child(qts, "/machine/soc", "wdt0", "sbsa-gwdt"));
+
+    /* PL061 GPIO */
+    qtest_writel(qts, 0x20500400, 0xff); /* GPIODIR */
+    qtest_writel(qts, 0x205003fc, 0x5a); /* GPIODATA with 8-bit mask */
+    g_assert_cmphex(qtest_readl(qts, 0x205003fc) & 0xff, ==, 0x5a);
+
+    /* DesignWare I2C target address register */
+    qtest_writel(qts, 0x20300004, 0x3c);
+    g_assert_cmphex(qtest_readl(qts, 0x20300004) & 0x3ff, ==, 0x3c);
+
+    /* SP804 one-shot interrupt -> AP GIC SPI 7 */
+    qtest_writel(qts, 0x20600000, 50);
+    qtest_writel(qts, 0x20600008, 0xa3); /* enable|IE|32bit|oneshot */
+    qtest_clock_step(qts, 1000000);
+    g_assert_true(qtest_readl(qts, AUTOVSOC_AP_GICD_BASE +
+                              GICD_ISPENDR + 4) & (1u << 7));
+    qtest_writel(qts, 0x2060000c, 1);
+
+    /* SBSA GWDT identification register in control frame */
+    g_assert_cmphex(qtest_readl(qts, 0x20701000 + 0xfcc), ==, 0x1043b);
+
+    qtest_quit(qts);
+}
+
 static void wait_for_byte(QTestState *qts, uint64_t addr, uint8_t expected)
 {
     unsigned int i;
@@ -753,6 +787,7 @@ int main(int argc, char **argv)
     qtest_add_func("autovsoc-v1/dma", test_dma);
     qtest_add_func("autovsoc-v1/can", test_can);
     qtest_add_func("autovsoc-v1/eth", test_eth);
+    qtest_add_func("autovsoc-v1/i2c-spi-gpio-timer-wdt", test_peripherals);
     /* firewall check lives in cpu-probe (APP probe reads denied sec SRAM) */
 
     return g_test_run();

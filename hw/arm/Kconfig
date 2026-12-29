@@ -118,6 +118,11 @@ config AUTOVSOC_V1_REF
     select PL080 # DMA
     select LAN9118
     select XLNX_VERSAL_CANFD
+    select DESIGNWARE_I2C
+    select PL022 # SPI
+    select PL061 # GPIO
+    select ARM_TIMER # SP804
+    select WDT_SBSA
 
 config NETDUINO2
     bool
