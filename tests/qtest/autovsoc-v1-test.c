@@ -5,6 +5,8 @@
  */
 
 #include "qemu/osdep.h"
+#include <ctype.h>
+#include <math.h>
 #include "qemu/bswap.h"
 #include "libqtest.h"
 #include "qobject/qdict.h"
@@ -1124,6 +1126,328 @@ static void test_reset_domains_secure(void)
     qtest_quit(qts);
 }
 
+static void test_csi(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    const uintptr_t base = 0x22000000;
+    const uint64_t dst = 0x80030000;
+    unsigned int x, y;
+
+    qtest_writel(qts, base + 0x00, 1);
+    qtest_writel(qts, base + 0x04, 0);
+    qtest_writel(qts, base + 0x08, 8);
+    qtest_writel(qts, base + 0x0c, 8);
+    qtest_writel(qts, base + 0x10, 0);
+    qtest_writel(qts, base + 0x14, (uint32_t)dst);
+    qtest_writel(qts, base + 0x18, 24);
+    qtest_writel(qts, base + 0x24, 3);
+    qtest_writel(qts, base + 0x1c, 1);
+    g_assert_true(qtest_readl(qts, base + 0x28) & 1);
+    g_assert_true(qtest_readl(qts, AUTOVSOC_AP_GICD_BASE +
+                              GICD_ISPENDR + 4) & (1u << 9));
+    for (y = 0; y < 8; y++) {
+        for (x = 0; x < 8; x++) {
+            uint64_t off = dst + y * 24 + x * 3;
+
+            g_assert_cmphex(qtest_readb(qts, off + 0), ==,
+                            (x * 3 + y * 5) & 0xff);
+            g_assert_cmphex(qtest_readb(qts, off + 1), ==,
+                            (x * 7 + y * 2) & 0xff);
+            g_assert_cmphex(qtest_readb(qts, off + 2), ==,
+                            (x * 11 + y * 13) & 0xff);
+        }
+    }
+    qtest_writel(qts, base + 0x2c, 3);
+    qtest_writel(qts, base + 0x08, 0);
+    qtest_writel(qts, base + 0x1c, 1);
+    g_assert_true(qtest_readl(qts, base + 0x28) & 2);
+    qtest_quit(qts);
+}
+
+static void test_isp(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    const uintptr_t base = 0x22100000;
+    const uint64_t src = 0x80031000;
+    const uint64_t dst = 0x80031100;
+    unsigned int x, y;
+
+    for (y = 0; y < 2; y++) {
+        for (x = 0; x < 4; x++) {
+            uint8_t px[3] = { (uint8_t)(x * 10 + 1),
+                              (uint8_t)(y * 20 + 2), 0x33 };
+            mem_write_bytes(qts, src + y * 12 + x * 3, px, 3);
+        }
+    }
+    qtest_writel(qts, base + 0x00, (uint32_t)src);
+    qtest_writel(qts, base + 0x04, (uint32_t)dst);
+    qtest_writel(qts, base + 0x08, 4);
+    qtest_writel(qts, base + 0x0c, 2);
+    qtest_writel(qts, base + 0x10, 12);
+    qtest_writel(qts, base + 0x14, 16);
+    qtest_writel(qts, base + 0x18, 0);
+    qtest_writel(qts, base + 0x1c, 1);
+    qtest_writel(qts, base + 0x20, 2);
+    qtest_writel(qts, base + 0x2c, 3);
+    qtest_writel(qts, base + 0x24, 1);
+    g_assert_true(qtest_readl(qts, base + 0x28) & 1);
+    g_assert_true(qtest_readl(qts, AUTOVSOC_AP_GICD_BASE +
+                              GICD_ISPENDR + 4) & (1u << 10));
+    for (y = 0; y < 2; y++) {
+        for (x = 0; x < 4; x++) {
+            uint8_t got[4];
+
+            mem_read_bytes(qts, dst + y * 16 + x * 4, got, 4);
+            g_assert_cmphex(got[0], ==, 0x33);
+            g_assert_cmphex(got[1], ==, (y * 20 + 2) & 0xff);
+            g_assert_cmphex(got[2], ==, (x * 10 + 1) & 0xff);
+            g_assert_cmphex(got[3], ==, 0xff);
+        }
+    }
+    /* invalid destination format -> error */
+    qtest_writel(qts, base + 0x34, 3);
+    qtest_writel(qts, base + 0x1c, 2);
+    qtest_writel(qts, base + 0x24, 1);
+    g_assert_true(qtest_readl(qts, base + 0x28) & 2);
+    qtest_quit(qts);
+}
+
+static void ldc_ref_sample(const uint8_t *src, int sw, int sh, int stride,
+                           double sx, double sy, uint8_t out[3])
+{
+    int x0, y0, x1, y1, c;
+    double wx, wy;
+
+    if (sx < 0) sx = 0;
+    if (sy < 0) sy = 0;
+    if (sx > sw - 1) sx = sw - 1;
+    if (sy > sh - 1) sy = sh - 1;
+    x0 = (int)floor(sx);
+    y0 = (int)floor(sy);
+    if (x0 > sw - 1) x0 = sw - 1;
+    if (y0 > sh - 1) y0 = sh - 1;
+    x1 = MIN(x0 + 1, sw - 1);
+    y1 = MIN(y0 + 1, sh - 1);
+    wx = sx - x0;
+    wy = sy - y0;
+    for (c = 0; c < 3; c++) {
+        double v00 = src[y0 * stride + x0 * 3 + c];
+        double v10 = src[y0 * stride + x1 * 3 + c];
+        double v01 = src[y1 * stride + x0 * 3 + c];
+        double v11 = src[y1 * stride + x1 * 3 + c];
+        double v = v00 * (1 - wx) * (1 - wy) + v10 * wx * (1 - wy) +
+                   v01 * (1 - wx) * wy + v11 * wx * wy;
+        int iv = (int)lround(v);
+
+        out[c] = (uint8_t)MAX(0, MIN(255, iv));
+    }
+}
+
+static void test_ldc(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    const uintptr_t base = 0x22200000;
+    const uint64_t src = 0x80032000;
+    const uint64_t dst = 0x80032100;
+    uint8_t in[8 * 24];
+    uint8_t out[8 * 24];
+    unsigned int x, y;
+
+    for (y = 0; y < 8; y++) {
+        for (x = 0; x < 8; x++) {
+            in[y * 24 + x * 3 + 0] = (uint8_t)(x * 30 + y * 3 + 5);
+            in[y * 24 + x * 3 + 1] = (uint8_t)(x * 7 + y * 40 + 9);
+            in[y * 24 + x * 3 + 2] = (uint8_t)(x * 11 + y * 13 + 21);
+        }
+    }
+    mem_write_bytes(qts, src, in, sizeof(in));
+
+    /* identity mode: pixel exact */
+    qtest_writel(qts, base + 0x00, (uint32_t)src);
+    qtest_writel(qts, base + 0x04, (uint32_t)dst);
+    qtest_writel(qts, base + 0x08, 8);
+    qtest_writel(qts, base + 0x0c, 8);
+    qtest_writel(qts, base + 0x10, 8);
+    qtest_writel(qts, base + 0x14, 8);
+    qtest_writel(qts, base + 0x18, 24);
+    qtest_writel(qts, base + 0x1c, 24);
+    qtest_writel(qts, base + 0x20, 0);
+    qtest_writel(qts, base + 0x24, 0);
+    qtest_writel(qts, base + 0x28, 0);
+    qtest_writel(qts, base + 0x2c, 0);
+    qtest_writel(qts, base + 0x38, 3);
+    qtest_writel(qts, base + 0x30, 1);
+    g_assert_true(qtest_readl(qts, base + 0x34) & 1);
+    g_assert_true(qtest_readl(qts, AUTOVSOC_AP_GICD_BASE +
+                              GICD_ISPENDR + 4) & (1u << 11));
+    mem_read_bytes(qts, dst, out, sizeof(out));
+    g_assert_true(memcmp(out, in, sizeof(in)) == 0);
+
+    /* radial mode with k1 = -0.125 (Q16.16 -8192), k2 = 0 */
+    qtest_writel(qts, base + 0x40, 3);
+    qtest_writel(qts, base + 0x24, 1);
+    qtest_writel(qts, base + 0x28, (uint32_t)(int32_t)-8192);
+    qtest_writel(qts, base + 0x2c, 0);
+    qtest_writel(qts, base + 0x30, 1);
+    g_assert_true(qtest_readl(qts, base + 0x34) & 1);
+    mem_read_bytes(qts, dst, out, sizeof(out));
+    for (y = 0; y < 8; y++) {
+        for (x = 0; x < 8; x++) {
+            double nx = (x + 0.5 - 4.0) / 4.0;
+            double ny = (y + 0.5 - 4.0) / 4.0;
+            double r2 = nx * nx + ny * ny;
+            double scale = 1.0 - 0.125 * r2;
+            uint8_t exp[3];
+
+            ldc_ref_sample(in, 8, 8, 24,
+                           nx * scale * 4.0 + 3.5,
+                           ny * scale * 4.0 + 3.5, exp);
+            g_assert_cmpint(abs((int)out[y * 24 + x * 3 + 0] - exp[0]), <=, 2);
+            g_assert_cmpint(abs((int)out[y * 24 + x * 3 + 1] - exp[1]), <=, 2);
+            g_assert_cmpint(abs((int)out[y * 24 + x * 3 + 2] - exp[2]), <=, 2);
+        }
+    }
+
+    /* invalid config -> error */
+    qtest_writel(qts, base + 0x40, 3);
+    qtest_writel(qts, base + 0x08, 0);
+    qtest_writel(qts, base + 0x30, 1);
+    g_assert_true(qtest_readl(qts, base + 0x34) & 2);
+    qtest_quit(qts);
+}
+
+static bool ppm_read(const char *path, int *w, int *h, uint8_t **pixels)
+{
+    FILE *f = fopen(path, "rb");
+    char magic[3] = { 0 }, tok[64];
+    int vals[3], nvals = 0;
+
+    if (!f) {
+        return false;
+    }
+    if (fread(magic, 1, 2, f) != 2 || magic[0] != 'P' || magic[1] != '6') {
+        fclose(f);
+        return false;
+    }
+    while (nvals < 3) {
+        int c = fgetc(f);
+
+        if (c == '#') {
+            while ((c = fgetc(f)) != EOF && c != '\n') {
+            }
+            continue;
+        }
+        if (isspace(c)) {
+            continue;
+        }
+        ungetc(c, f);
+        if (fscanf(f, "%63s", tok) != 1) {
+            fclose(f);
+            return false;
+        }
+        vals[nvals++] = atoi(tok);
+    }
+    /* single whitespace after maxval */
+    if (fgetc(f) == EOF) {
+        fclose(f);
+        return false;
+    }
+    *w = vals[0];
+    *h = vals[1];
+    *pixels = g_malloc((size_t)(*w) * (*h) * 3);
+    if (fread(*pixels, 1, (size_t)(*w) * (*h) * 3, f) !=
+        (size_t)(*w) * (*h) * 3) {
+        fclose(f);
+        g_free(*pixels);
+        return false;
+    }
+    fclose(f);
+    return true;
+}
+
+static void test_dpu(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    const uintptr_t base = 0x23000000;
+    const uint64_t prim = 0x80033000;
+    const uint64_t ovl = 0x80033100;
+    const char *path = "/tmp/autovsoc-dpu-test.ppm";
+    uint8_t *pix = NULL;
+    int w = 0, h = 0;
+    unsigned int i;
+    size_t idx;
+
+    /* primary 8x8 RGB888 solid red */
+    for (i = 0; i < 8 * 8; i++) {
+        uint8_t px[3] = { 0xff, 0x00, 0x00 };
+
+        mem_write_bytes(qts, prim + i * 3, px, 3);
+    }
+    /* overlay 4x4 ARGB8888 green with alpha 128 */
+    for (i = 0; i < 4 * 4; i++) {
+        uint8_t px[4] = { 0x00, 0xff, 0x00, 0x80 };
+
+        mem_write_bytes(qts, ovl + i * 4, px, 4);
+    }
+
+    qtest_writel(qts, base + 0x04, 8);
+    qtest_writel(qts, base + 0x08, 8);
+    /* plane 0 primary */
+    qtest_writel(qts, base + 0x40 + 0x00, (uint32_t)prim);
+    qtest_writel(qts, base + 0x40 + 0x04, 24);
+    qtest_writel(qts, base + 0x40 + 0x08, 0);
+    qtest_writel(qts, base + 0x40 + 0x0c, 8);
+    qtest_writel(qts, base + 0x40 + 0x10, 8);
+    qtest_writel(qts, base + 0x40 + 0x24, 255);
+    qtest_writel(qts, base + 0x40 + 0x28, 1);
+    /* plane 1 overlay at 2,2 */
+    qtest_writel(qts, base + 0x80 + 0x00, (uint32_t)ovl);
+    qtest_writel(qts, base + 0x80 + 0x04, 16);
+    qtest_writel(qts, base + 0x80 + 0x08, 1);
+    qtest_writel(qts, base + 0x80 + 0x0c, 4);
+    qtest_writel(qts, base + 0x80 + 0x10, 4);
+    qtest_writel(qts, base + 0x80 + 0x1c, 2);
+    qtest_writel(qts, base + 0x80 + 0x20, 2);
+    qtest_writel(qts, base + 0x80 + 0x24, 255);
+    qtest_writel(qts, base + 0x80 + 0x28, 1);
+    qtest_writel(qts, base + 0x10, 3);
+    qtest_writel(qts, base + 0x00, 3); /* enable + GO */
+    g_assert_true(qtest_readl(qts, base + 0x0c) & 3);
+    g_assert_true(qtest_readl(qts, AUTOVSOC_AP_GICD_BASE +
+                              GICD_ISPENDR + 4) & (1u << 12));
+
+    qtest_qmp_assert_success(qts,
+        "{'execute': 'screendump', 'arguments': {'filename': %s}}",
+        path);
+    g_assert_true(ppm_read(path, &w, &h, &pix));
+    g_assert_cmpint(w, ==, 8);
+    g_assert_cmpint(h, ==, 8);
+    /* (0,0) red primary */
+    idx = (0 * 8 + 0) * 3;
+    g_assert_cmphex(pix[idx + 0], ==, 0xff);
+    g_assert_cmphex(pix[idx + 1], ==, 0x00);
+    g_assert_cmphex(pix[idx + 2], ==, 0x00);
+    /* (2,2) blended: r=127, g=128, b=0 */
+    idx = (2 * 8 + 2) * 3;
+    g_assert_cmpint(abs((int)pix[idx + 0] - 127), <=, 2);
+    g_assert_cmpint(abs((int)pix[idx + 1] - 128), <=, 2);
+    g_assert_cmpint(abs((int)pix[idx + 2] - 0), <=, 1);
+    /* (6,6) red only */
+    idx = (6 * 8 + 6) * 3;
+    g_assert_cmphex(pix[idx + 0], ==, 0xff);
+    g_assert_cmphex(pix[idx + 1], ==, 0x00);
+    g_free(pix);
+
+    /* underflow/error: invalid plane geometry */
+    qtest_writel(qts, base + 0x18, 3);
+    qtest_writel(qts, base + 0x40 + 0x0c, 0);
+    qtest_writel(qts, base + 0x00, 3);
+    g_assert_true(qtest_readl(qts, base + 0x0c) & (1u << 2));
+    g_assert_true(qtest_readl(qts, base + 0x0c) & (1u << 3));
+
+    qtest_quit(qts);
+}
+
 static void wait_for_byte(QTestState *qts, uint64_t addr, uint8_t expected)
 {
     unsigned int i;
@@ -1241,6 +1565,10 @@ int main(int argc, char **argv)
     qtest_add_func("autovsoc-v1/alert-fanout", test_alert_fanout);
     qtest_add_func("autovsoc-v1/reset-domains-secure",
                    test_reset_domains_secure);
+    qtest_add_func("autovsoc-v1/csi", test_csi);
+    qtest_add_func("autovsoc-v1/isp", test_isp);
+    qtest_add_func("autovsoc-v1/ldc", test_ldc);
+    qtest_add_func("autovsoc-v1/dpu", test_dpu);
     /* firewall check lives in cpu-probe (APP probe reads denied sec SRAM) */
 
     return g_test_run();

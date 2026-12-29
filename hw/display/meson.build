@@ -1,5 +1,12 @@
 hw_display_modules = {}
 
+system_ss.add(when: 'CONFIG_AUTOVSOC_V1_REF', if_true: files(
+  'autovsoc-csi.c',
+  'autovsoc-isp.c',
+  'autovsoc-ldc.c',
+  'autovsoc-dpu.c',
+))
+
 system_ss.add(when: 'CONFIG_DDC', if_true: files('i2c-ddc.c'))
 system_ss.add(when: 'CONFIG_EDID', if_true: files('edid-generate.c', 'edid-region.c'))
 

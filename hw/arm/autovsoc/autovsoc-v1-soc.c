@@ -26,6 +26,7 @@
 #include "hw/misc/autovsoc-secdebug.h"
 #include "hw/misc/autovsoc-hsm.h"
 #include "hw/misc/autovsoc-bootctrl.h"
+#include "hw/misc/autovsoc-video.h"
 #include "hw/core/split-irq.h"
 #include "hw/i2c/designware_i2c.h"
 #include "hw/net/lan9118.h"
@@ -63,6 +64,10 @@ static void autovsoc_v1_soc_init(Object *obj)
     object_initialize_child(obj, "hsm", &s->hsm, TYPE_AUTOVSOC_HSM);
     object_initialize_child(obj, "bootctrl", &s->bootctrl,
                             TYPE_AUTOVSOC_V1_BOOTCTRL);
+    object_initialize_child(obj, "csi", &s->csi, TYPE_AUTOVSOC_CSI);
+    object_initialize_child(obj, "isp", &s->isp, TYPE_AUTOVSOC_ISP);
+    object_initialize_child(obj, "ldc", &s->ldc, TYPE_AUTOVSOC_LDC);
+    object_initialize_child(obj, "dpu", &s->dpu, TYPE_AUTOVSOC_DPU);
 }
 
 static void autovsoc_v1_soc_reset_domain(AutoVSocV1State *s,
@@ -382,6 +387,39 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
                               autovsoc_m85_domain_irq(&s->sec,
                                                       AUTOVSOC_V1_NVIC_SEC_BOOTCTRL));
     }
+
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->csi), &local_err)) {
+        error_propagate(errp, local_err);
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->csi), 0, AUTOVSOC_V1_CSI_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->csi), 0,
+                       autovsoc_dsu120ae_spi_irq(&s->dsu,
+                                                 AUTOVSOC_V1_AP_SPI_CSI));
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->isp), &local_err)) {
+        error_propagate(errp, local_err);
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->isp), 0, AUTOVSOC_V1_ISP_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->isp), 0,
+                       autovsoc_dsu120ae_spi_irq(&s->dsu,
+                                                 AUTOVSOC_V1_AP_SPI_ISP));
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->ldc), &local_err)) {
+        error_propagate(errp, local_err);
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->ldc), 0, AUTOVSOC_V1_LDC_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->ldc), 0,
+                       autovsoc_dsu120ae_spi_irq(&s->dsu,
+                                                 AUTOVSOC_V1_AP_SPI_LDC));
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->dpu), &local_err)) {
+        error_propagate(errp, local_err);
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->dpu), 0, AUTOVSOC_V1_DPU_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->dpu), 0,
+                       autovsoc_dsu120ae_spi_irq(&s->dsu,
+                                                 AUTOVSOC_V1_AP_SPI_DPU));
 
     qdev_prop_set_chr(DEVICE(&s->uart0), "chardev", serial_hd(0));
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->uart0), &local_err)) {
