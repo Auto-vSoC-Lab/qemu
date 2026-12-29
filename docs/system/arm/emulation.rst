@@ -155,8 +155,11 @@ the following architecture extensions:
 - FEAT_PMUv3p1 (PMU Extensions v3.1)
 - FEAT_PMUv3p4 (PMU Extensions v3.4)
 - FEAT_PMUv3p5 (PMU Extensions v3.5)
-- FEAT_RAS (Reliability, availability, and serviceability)
-- FEAT_RASv1p1 (RAS Extension v1.1)
+- FEAT_RAS (Reliability, availability, and serviceability) (minimal
+  implementation, except ``cortex-a720ae`` which provides error-record
+  registers)
+- FEAT_RASv1p1 (RAS Extension v1.1) (error-record registers for
+  ``cortex-a720ae`` only)
 - FEAT_RDM (Advanced SIMD rounding double multiply accumulate instructions)
 - FEAT_RME (Realm Management Extension) (NB: support status in QEMU is experimental)
 - FEAT_RME_GPC2 (RME Granule Protection Check 2 Extension)

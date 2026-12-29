@@ -414,11 +414,16 @@ static void sve_tests_sve_off_kvm(const void *data)
     qtest_quit(qts);
 }
 
-static void pauth_tests_default(QTestState *qts, const char *cpu_type)
+static void pauth_tests_default(QTestState *qts, const char *cpu_type,
+                                bool default_qarma3)
 {
     assert_has_feature_enabled(qts, cpu_type, "pauth");
     assert_has_feature_disabled(qts, cpu_type, "pauth-impdef");
-    assert_has_feature_disabled(qts, cpu_type, "pauth-qarma3");
+    if (default_qarma3) {
+        assert_has_feature_enabled(qts, cpu_type, "pauth-qarma3");
+    } else {
+        assert_has_feature_disabled(qts, cpu_type, "pauth-qarma3");
+    }
     assert_has_feature_disabled(qts, cpu_type, "pauth-qarma5");
     assert_set_feature(qts, cpu_type, "pauth", false);
     assert_set_feature(qts, cpu_type, "pauth", true);
@@ -490,8 +495,19 @@ static void test_query_cpu_model_expansion(const void *data)
         assert_error(qts, "a64fx", "cannot enable sve640",
                      "{ 'sve640': true }");
 
+        assert_has_feature_enabled(qts, "cortex-a720ae", "pmu");
+        assert_has_feature_enabled(qts, "cortex-a720ae", "aarch64");
+        assert_has_feature_enabled(qts, "cortex-a720ae", "sve");
+        assert_sve_vls(qts, "cortex-a720ae", 0x1, NULL);
+        assert_sve_vls(qts, "cortex-a720ae", 0, "{ 'sve': false }");
+        assert_error(qts, "cortex-a720ae", "cannot enable sve256",
+                     "{ 'sve256': true }");
+        assert_set_feature(qts, "cortex-a720ae", "pmu", false);
+        assert_set_feature(qts, "cortex-a720ae", "pmu", true);
+        pauth_tests_default(qts, "cortex-a720ae", true);
+
         sve_tests_default(qts, "max");
-        pauth_tests_default(qts, "max");
+        pauth_tests_default(qts, "max", false);
 
         /* TCG allows us to turn off AArch64 on the 'max-v8' CPU type */
         assert_set_feature(qts, "max-v8", "aarch64", false);

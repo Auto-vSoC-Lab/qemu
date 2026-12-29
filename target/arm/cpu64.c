@@ -606,9 +606,17 @@ void aarch64_cpu_pauth_finalize(ARMCPU *cpu, Error **errp)
         }
 
         if (cpu->prop_pauth) {
-            if ((cpu->prop_pauth_impdef && cpu->prop_pauth_qarma3) ||
+            bool qarma3 = cpu->prop_pauth_qarma3_set &&
+                          cpu->prop_pauth_qarma3;
+            bool model_qarma3 = cpu->pauth_default_qarma3 &&
+                                !cpu->prop_pauth_qarma3_set &&
+                                !cpu->prop_pauth_impdef &&
+                                !cpu->prop_pauth_qarma5 &&
+                                !cpu->backcompat_pauth_default_use_qarma5;
+
+            if ((cpu->prop_pauth_impdef && qarma3) ||
                 (cpu->prop_pauth_impdef && cpu->prop_pauth_qarma5) ||
-                (cpu->prop_pauth_qarma3 && cpu->prop_pauth_qarma5)) {
+                (qarma3 && cpu->prop_pauth_qarma5)) {
                 error_setg(errp,
                            "cannot enable pauth-impdef, pauth-qarma3 and "
                            "pauth-qarma5 at the same time");
@@ -616,7 +624,7 @@ void aarch64_cpu_pauth_finalize(ARMCPU *cpu, Error **errp)
             }
 
             bool use_default = !cpu->prop_pauth_qarma5 &&
-                               !cpu->prop_pauth_qarma3 &&
+                               !qarma3 && !model_qarma3 &&
                                !cpu->prop_pauth_impdef;
 
             if (cpu->prop_pauth_qarma5 ||
@@ -624,7 +632,7 @@ void aarch64_cpu_pauth_finalize(ARMCPU *cpu, Error **errp)
                  cpu->backcompat_pauth_default_use_qarma5)) {
                 isar1 = FIELD_DP64(isar1, ID_AA64ISAR1, APA, features);
                 isar1 = FIELD_DP64(isar1, ID_AA64ISAR1, GPA, 1);
-            } else if (cpu->prop_pauth_qarma3) {
+            } else if (qarma3 || model_qarma3) {
                 isar2 = FIELD_DP64(isar2, ID_AA64ISAR2, APA3, features);
                 isar2 = FIELD_DP64(isar2, ID_AA64ISAR2, GPA3, 1);
             } else if (cpu->prop_pauth_impdef ||
@@ -636,7 +644,8 @@ void aarch64_cpu_pauth_finalize(ARMCPU *cpu, Error **errp)
                 g_assert_not_reached();
             }
         } else if (cpu->prop_pauth_impdef ||
-                   cpu->prop_pauth_qarma3 ||
+                   (cpu->prop_pauth_qarma3_set &&
+                    cpu->prop_pauth_qarma3) ||
                    cpu->prop_pauth_qarma5) {
             error_setg(errp, "cannot enable pauth-impdef, pauth-qarma3 or "
                        "pauth-qarma5 without pauth");
@@ -648,12 +657,33 @@ void aarch64_cpu_pauth_finalize(ARMCPU *cpu, Error **errp)
     SET_IDREG(isar, ID_AA64ISAR2, isar2);
 }
 
+static bool arm_cpu_get_pauth_qarma3(Object *obj, Error **errp)
+{
+    ARMCPU *cpu = ARM_CPU(obj);
+
+    if (cpu->prop_pauth_qarma3_set) {
+        return cpu->prop_pauth_qarma3;
+    }
+    if (!cpu->prop_pauth || cpu->prop_pauth_impdef ||
+        cpu->prop_pauth_qarma5 ||
+        cpu->backcompat_pauth_default_use_qarma5) {
+        return false;
+    }
+    return cpu->pauth_default_qarma3;
+}
+
+static void arm_cpu_set_pauth_qarma3(Object *obj, bool value, Error **errp)
+{
+    ARMCPU *cpu = ARM_CPU(obj);
+
+    cpu->prop_pauth_qarma3 = value;
+    cpu->prop_pauth_qarma3_set = true;
+}
+
 static const Property arm_cpu_pauth_property =
     DEFINE_PROP_BOOL("pauth", ARMCPU, prop_pauth, true);
 static const Property arm_cpu_pauth_impdef_property =
     DEFINE_PROP_BOOL("pauth-impdef", ARMCPU, prop_pauth_impdef, false);
-static const Property arm_cpu_pauth_qarma3_property =
-    DEFINE_PROP_BOOL("pauth-qarma3", ARMCPU, prop_pauth_qarma3, false);
 static Property arm_cpu_pauth_qarma5_property =
     DEFINE_PROP_BOOL("pauth-qarma5", ARMCPU, prop_pauth_qarma5, false);
 
@@ -675,7 +705,9 @@ void aarch64_add_pauth_properties(Object *obj)
         cpu->prop_pauth = cpu_isar_feature(aa64_pauth, cpu);
     } else {
         qdev_property_add_static(DEVICE(obj), &arm_cpu_pauth_impdef_property);
-        qdev_property_add_static(DEVICE(obj), &arm_cpu_pauth_qarma3_property);
+        object_property_add_bool(obj, "pauth-qarma3",
+                                 arm_cpu_get_pauth_qarma3,
+                                 arm_cpu_set_pauth_qarma3);
         qdev_property_add_static(DEVICE(obj), &arm_cpu_pauth_qarma5_property);
     }
 }
