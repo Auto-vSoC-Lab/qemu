@@ -82,6 +82,9 @@ Memory map
    * - AP GICv3 distributor / redistributor
      - ``0x1100_0000`` / ``0x110A_0000``
      - 64 KiB / 2x128 KiB
+   * - SMMUv3 (``arm-smmuv3``, PCIe master only)
+     - ``0x1200_0000``
+     - 128 KiB
    * - Safety GICv3 distributor / redistributor
      - ``0x1300_0000`` / ``0x130A_0000``
      - 64 KiB / 2x128 KiB
@@ -109,6 +112,9 @@ Memory map
    * - Watchdog (``sbsa-gwdt``)
      - ``0x2070_0000``
      - 64 KiB
+   * - Domain timers/WDTs (Safety/SCP/SEC) and DMA fabric
+     - ``0x2080_0000``..``0x2085_0000``
+     - 64 KiB each
    * - DMA (``pl080``)
      - ``0x2100_0000``
      - 64 KiB
@@ -118,6 +124,9 @@ Memory map
    * - HSM / OTP / TRNG / secdebug
      - ``0x2400_0000``..``0x2430_0000``
      - 64 KiB each
+   * - PCIe host bridge (GPEX MMIO / ECAM / PIO)
+     - ``0x3000_0000`` / ``0x4000_0000`` / ``0x5000_0000``
+     - 16 MiB / 256 MiB / 64 KiB
    * - System DRAM
      - ``0x8000_0000``
      - 1 GiB default (``-m``)
@@ -127,7 +136,8 @@ Interrupt map
 
 * AP GICv3 (first-cpu-index 0, num-irq 96): SPI 0 UART0, 1 CAN-FD, 2 Ethernet,
   3 I2C, 4 SPI, 5 GPIO, 6 DMA, 7 timer, 8 watchdog, 9 CSI, 10 ISP, 11 LDC,
-  12 DPU, 13 mailbox, 14 HSM status, 15 security alert.
+  12 DPU, 13 mailbox, 14 HSM status, 15 security alert, 16-19 SMMUv3
+  (evtq, priq, cmd_sync, gerror).
 * Safety GICv3 (first-cpu-index 2, num-irq 96): SPI 0 mailbox, 1 timer,
   2 watchdog, 3 security alert, 4 HSM status.
 * SCP M85 NVIC: 0 UART1, 1 mailbox, 2 timer, 3 watchdog, 4 security alert,
@@ -159,6 +169,11 @@ Devices
   pattern), ``autovsoc-isp`` (pass-through, RGB888->ARGB8888), ``autovsoc-ldc``
   (identity and radial bilinear correction), ``autovsoc-dpu`` (two planes,
   RGB888/ARGB8888, QEMU console scanout).
+* PCIe/SMMU: GPEX PCIe host bridge (ECAM/MMIO/PIO) with an ``iommu-testdev``
+  endpoint and the official ``arm-smmuv3`` (stage nested) translating PCIe
+  DMA; only PCIe masters are translated, platform DMA uses the fabric.
+* DMA fabric (``autovsoc-dma-fabric``): per-master AddressSpace relay and
+  deny-policy register window at ``0x2085_0000`` for PL080/CSI/ISP/LDC/DPU.
 
 Usage
 -----
@@ -167,6 +182,20 @@ Usage
 
    qemu-system-aarch64 -M autovsoc-v1-ref -nographic
    qemu-system-aarch64 -M autovsoc-v1-ref -S -s -display none   # GDB stub
+
+Optional SystemC TLM backends (remote-port bridge):
+
+.. code-block:: bash
+
+   # secure-backend=systemc routes HSM/TRNG/secdebug/bootctrl to SystemC;
+   # video-backend=systemc routes ISP/LDC to SystemC.  QEMU listens on the
+   # unix socket (created at machine realize) and waits for the SystemC client
+   # on the first access to a proxied window.
+   qemu-system-aarch64 -M autovsoc-v1-ref \
+       -machine secure-backend=systemc,video-backend=systemc,\
+rport-socket=/tmp/autovsoc-rport.sock \
+       -nographic
+   /path/to/autovsoc-cosim /tmp/autovsoc-rport.sock
 
 Testing
 -------
@@ -184,12 +213,18 @@ pl061, sp804, sbsa-gwdt, pl080, arm-gicv3, armv7m/nvic.
 QEMU custom functional: autovsoc domain devices, mailbox, sysctrl, bootctrl,
 HSM, OTP, TRNG, secdebug, CSI, ISP, LDC, DPU.
 
-* No SystemC/TLM co-simulation in v1; all models are QEMU-native functional.
+* SystemC/TLM co-simulation is optional (``secure-backend`` /
+  ``video-backend``), default remains QEMU-native; the bridge implements the
+  legacy remote-port v4.x busaccess layout (no extended caps/ATS).
+  SystemC-only DMA paths bypass the QEMU DMA fabric and reset requests are not
+  forwarded to SystemC modules across a reset domain.
 * No NPU (deferred from v1).
 * No TCM model for Cortex-M85; ``0x0410_0000`` window unmapped.
-* SMMUv3 not enabled (QEMU ``arm-smmuv3`` requires a PCI ``primary-bus``).
+* SMMUv3 covers PCIe DMA masters through GPEX only; platform SMMU translation
+  remains the DMA fabric abstraction (not full SMMUv3).
 * HSM ECDSA P-256 verification requires a QEMU crypto backend with
   ``QCryptoAkCipher`` support (e.g. nettle/hogweed or gcrypt); when absent the
-  capability bit is clear and secure boot uses the HMAC-SHA256 profile.
+  capability bit is clear and secure boot uses the HMAC-SHA256 profile.  The
+  SystemC secure backend uses OpenSSL and advertises ECDSA P-256.
 * No cycle-accurate timing, bandwidth, power, physical PHY or security
   certification claims.
