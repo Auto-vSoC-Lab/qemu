@@ -230,7 +230,7 @@ static gboolean
 smmu_hash_remove_by_sid_range(gpointer key, gpointer value, gpointer user_data)
 {
     SMMUDevice *sdev = (SMMUDevice *)key;
-    uint32_t sid = smmu_get_sid(sdev);
+    uint32_t sid = smmu_sdev_sid(sdev);
     SMMUSIDRange *sid_range = (SMMUSIDRange *)user_data;
 
     if (sid < sid_range->start || sid > sid_range->end) {
@@ -855,11 +855,59 @@ void smmu_init_sdev(SMMUState *s, SMMUDevice *sdev, PCIBus *bus, int devfn)
     sdev->smmu = s;
     sdev->bus = bus;
     sdev->devfn = devfn;
+    sdev->is_platform = false;
+    sdev->platform_sid = 0;
 
     memory_region_init_iommu(&sdev->iommu, sizeof(sdev->iommu),
                              s->mrtypename, OBJECT(s), name, UINT64_MAX);
     address_space_init(&sdev->as, MEMORY_REGION(&sdev->iommu), name);
     trace_smmu_add_mr(name);
+}
+
+static void smmu_init_platform_sdev(SMMUState *s, SMMUDevice *sdev,
+                                    uint32_t sid, const char *name)
+{
+    g_autofree char *mr_name = g_strdup_printf("%s-platform-%s-%u",
+                                               s->mrtypename,
+                                               name ? name : "master", sid);
+    g_autofree char *as_name = g_strdup_printf("smmu-platform-as-%s-%u",
+                                               name ? name : "master", sid);
+
+    sdev->smmu = s;
+    sdev->bus = NULL;
+    sdev->devfn = -1;
+    sdev->platform_sid = sid;
+    sdev->is_platform = true;
+
+    memory_region_init_iommu(&sdev->iommu, sizeof(sdev->iommu),
+                             s->mrtypename, OBJECT(s), mr_name, UINT64_MAX);
+    address_space_init(&sdev->as, MEMORY_REGION(&sdev->iommu), as_name);
+    trace_smmu_add_mr(mr_name);
+}
+
+AddressSpace *smmu_register_platform_master(SMMUState *s, uint32_t sid,
+                                            const char *name, Error **errp)
+{
+    gpointer key = GSIZE_TO_POINTER((gsize)sid + 1);
+    SMMUDevice *sdev;
+
+    if (!s->platform_sdev_by_sid) {
+        error_setg(errp, "SMMU platform master table not initialized");
+        return NULL;
+    }
+    if (sid >= (1u << 20)) {
+        error_setg(errp, "SMMU platform SID %u out of range", sid);
+        return NULL;
+    }
+    sdev = g_hash_table_lookup(s->platform_sdev_by_sid, key);
+    if (sdev) {
+        error_setg(errp, "SMMU platform SID %u already registered", sid);
+        return NULL;
+    }
+    sdev = g_new0(SMMUDevice, 1);
+    smmu_init_platform_sdev(s, sdev, sid, name);
+    g_hash_table_insert(s->platform_sdev_by_sid, key, sdev);
+    return &sdev->as;
 }
 
 SMMUPciBus *smmu_get_sbus(SMMUState *s, PCIBus *bus)
@@ -899,6 +947,15 @@ SMMUDevice *smmu_find_sdev(SMMUState *s, uint32_t sid)
 {
     uint8_t bus_n, devfn;
     SMMUPciBus *smmu_bus;
+    SMMUDevice *sdev;
+
+    if (s->platform_sdev_by_sid) {
+        sdev = g_hash_table_lookup(s->platform_sdev_by_sid,
+                                   GSIZE_TO_POINTER((gsize)sid + 1));
+        if (sdev) {
+            return sdev;
+        }
+    }
 
     bus_n = PCI_BUS_NUM(sid);
     smmu_bus = smmu_find_smmu_pcibus(s, bus_n);
@@ -946,8 +1003,9 @@ static void smmu_base_realize(DeviceState *dev, Error **errp)
     s->iotlb = g_hash_table_new_full(smmu_iotlb_key_hash, smmu_iotlb_key_equal,
                                      g_free, g_free);
     s->smmu_pcibus_by_busptr = g_hash_table_new(NULL, NULL);
+    s->platform_sdev_by_sid = g_hash_table_new(g_direct_hash, g_direct_equal);
 
-    if (!pci_bus) {
+    if (!pci_bus && !s->platform_masters) {
         error_setg(errp, "SMMU is not attached to any PCI bus!");
         return;
     }
@@ -957,6 +1015,10 @@ static void smmu_base_realize(DeviceState *dev, Error **errp)
     if (s->secure_memory) {
         address_space_init(&s->secure_memory_as, s->secure_memory,
                            "smmu-secure-memory-view");
+    }
+
+    if (!pci_bus) {
+        return;
     }
 
     if (!s->iommu_ops) {
@@ -1012,6 +1074,7 @@ static void smmu_base_reset_exit(Object *obj, ResetType type)
 static const Property smmu_dev_properties[] = {
     DEFINE_PROP_UINT8("bus_num", SMMUState, bus_num, 0),
     DEFINE_PROP_BOOL("smmu_per_bus", SMMUState, smmu_per_bus, false),
+    DEFINE_PROP_BOOL("platform_masters", SMMUState, platform_masters, false),
     DEFINE_PROP_LINK("primary-bus", SMMUState, primary_bus,
                      TYPE_PCI_BUS, PCIBus *),
     DEFINE_PROP_LINK("memory", SMMUState, memory,

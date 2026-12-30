@@ -316,6 +316,9 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->dma_fabric), 0,
                     AUTOVSOC_V1_FABRIC_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->dma_fabric), 0,
+                       autovsoc_dsu120ae_spi_irq(&s->dsu,
+                                                 AUTOVSOC_V1_AP_SPI_FABRIC_ERR));
 
     s->dma = qdev_new(TYPE_PL080);
     object_property_add_child(OBJECT(s), "dma0", OBJECT(s->dma));
@@ -755,7 +758,7 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
         PCIHostState *pci;
         MemoryRegion *ecam_alias, *mmio_alias;
         DeviceState *smmu;
-        unsigned int irq;
+        unsigned int irq, master;
 
         object_property_add_child(OBJECT(s), "gpex", OBJECT(gpex));
         sysbus_realize_and_unref(SYS_BUS_DEVICE(gpex), &error_fatal);
@@ -787,6 +790,7 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
         object_property_add_child(OBJECT(s), "smmu", OBJECT(smmu));
         object_property_set_str(OBJECT(smmu), "stage", "nested",
                                 &error_fatal);
+        qdev_prop_set_bit(smmu, "platform_masters", true);
         object_property_set_link(OBJECT(smmu), "primary-bus",
                                  OBJECT(pci->bus), &error_abort);
         object_property_set_link(OBJECT(smmu), "memory", OBJECT(sysmem),
@@ -800,6 +804,22 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
                                autovsoc_dsu120ae_spi_irq(&s->dsu,
                                                          AUTOVSOC_V1_AP_SPI_SMMU +
                                                          irq));
+        }
+
+        /*
+         * P2 platform-master POC: expose one SMMU platform AddressSpace per
+         * internal DMA master (fixed StreamID = fabric master id) and route
+         * each DMA fabric master through it.
+         */
+        for (master = 0; master < AUTOVSOC_DMA_NUM_MASTERS; master++) {
+            g_autofree char *name =
+                g_strdup_printf("autovsoc-master-%u", master);
+            AddressSpace *as =
+                smmu_register_platform_master(ARM_SMMU(smmu), master, name,
+                                              &error_fatal);
+
+            autovsoc_dma_fabric_set_master_downstream(&s->dma_fabric, master,
+                                                      as);
         }
 
         /*

@@ -1779,6 +1779,187 @@ static void test_smmu_pcie(void)
     qtest_quit(qts);
 }
 
+static void platform_pl080_copy4(QTestState *qts, uint32_t src, uint32_t dst)
+{
+    qtest_writel(qts, 0x21000030, 1);
+    qtest_writel(qts, 0x21000100, src);
+    qtest_writel(qts, 0x21000104, dst);
+    qtest_writel(qts, 0x21000108, 0);
+    qtest_writel(qts, 0x2100010c,
+                 0x80000000u | (2u << 18) | (2u << 21) | 0x0c000000u | 4);
+    qtest_writel(qts, 0x21000110, 0x8001);
+}
+
+static void platform_smmu_run_mode(QSMMUTransMode mode)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    const uint64_t page_iova = QSMMU_IOVA & ~0xfffULL;
+    uint32_t pa_base;
+    unsigned int i;
+
+    qsmmu_set_space_offs_ns(0x80000000ULL);
+    pa_base = (uint32_t)(qsmmu_space_offset(QSMMU_SPACE_NONSECURE) +
+                         (QSMMU_L3_PTE_VAL & QSMMU_PTE_MASK));
+    g_assert_cmpuint(qsmmu_build_translation(qts, mode,
+                                             QSMMU_SPACE_NONSECURE, 0), ==, 0);
+    qsmmu_program_regs(qts, 0x12000000ULL, QSMMU_SPACE_NONSECURE);
+    for (i = 0; i < 4; i++) {
+        qtest_writel(qts, pa_base + i * 4, 0x77880000u + i);
+    }
+    platform_pl080_copy4(qts, (uint32_t)page_iova,
+                         (uint32_t)(page_iova + 0x100));
+    for (i = 0; i < 4; i++) {
+        g_assert_cmphex(qtest_readl(qts, pa_base + 0x100 + i * 4), ==,
+                        0x77880000u + i);
+    }
+    qtest_quit(qts);
+}
+
+static void test_platform_smmu(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    const uint64_t page_iova = QSMMU_IOVA & ~0xfffULL;
+    uint32_t pa_base;
+    uint64_t eventq_base;
+    uint8_t in[8 * 24], out[8 * 24];
+    uint8_t rgb[4 * 2 * 3];
+    uint8_t got[4];
+    const char *path = "/tmp/autovsoc-platform-smmu.ppm";
+    uint8_t *pix = NULL;
+    int w = 0, h = 0;
+    unsigned int i, x, y, sid;
+
+    qsmmu_set_space_offs_ns(0x80000000ULL);
+    pa_base = (uint32_t)(qsmmu_space_offset(QSMMU_SPACE_NONSECURE) +
+                         (QSMMU_L3_PTE_VAL & QSMMU_PTE_MASK));
+    eventq_base =
+        qsmmu_space_offset(QSMMU_SPACE_NONSECURE) + QSMMU_EVENTQ_BASE_ADDR;
+    for (sid = 0; sid < 5; sid++) {
+        g_assert_cmpuint(qsmmu_build_translation(qts, QSMMU_TM_S1_ONLY,
+                                                 QSMMU_SPACE_NONSECURE,
+                                                 sid), ==, 0);
+    }
+    qsmmu_program_regs(qts, 0x12000000ULL, QSMMU_SPACE_NONSECURE);
+
+    /* PL080 SID 0: IOVA page -> PA page translation. */
+    for (i = 0; i < 4; i++) {
+        qtest_writel(qts, pa_base + i * 4, 0x55660000u + i);
+    }
+    platform_pl080_copy4(qts, (uint32_t)page_iova,
+                         (uint32_t)(page_iova + 0x100));
+    for (i = 0; i < 4; i++) {
+        g_assert_cmphex(qtest_readl(qts, pa_base + 0x100 + i * 4), ==,
+                        0x55660000u + i);
+    }
+
+    /* CSI SID 1: pattern written via translated IOVA destination. */
+    qtest_writel(qts, 0x22000000, 1);
+    qtest_writel(qts, 0x22000004, 0);
+    qtest_writel(qts, 0x22000008, 8);
+    qtest_writel(qts, 0x2200000c, 8);
+    qtest_writel(qts, 0x22000010, 0);
+    qtest_writel(qts, 0x22000014, (uint32_t)(page_iova + 0x200));
+    qtest_writel(qts, 0x22000018, 24);
+    qtest_writel(qts, 0x22000024, 3);
+    qtest_writel(qts, 0x2200001c, 1);
+    g_assert_true(qtest_readl(qts, 0x22000028) & 1);
+    g_assert_cmphex(qtest_readb(qts, pa_base + 0x200 + 7 * 24 + 7 * 3), ==,
+                    (7 * 3 + 7 * 5) & 0xff);
+
+    /* ISP SID 2: RGB888->ARGB8888 through translated buffers. */
+    for (y = 0; y < 2; y++) {
+        for (x = 0; x < 4; x++) {
+            rgb[(y * 4 + x) * 3 + 0] = (uint8_t)(x * 10 + 1);
+            rgb[(y * 4 + x) * 3 + 1] = (uint8_t)(y * 20 + 2);
+            rgb[(y * 4 + x) * 3 + 2] = 0x33;
+        }
+    }
+    mem_write_bytes(qts, pa_base + 0x400, rgb, sizeof(rgb));
+    qtest_writel(qts, 0x22100000, (uint32_t)(page_iova + 0x400));
+    qtest_writel(qts, 0x22100004, (uint32_t)(page_iova + 0x500));
+    qtest_writel(qts, 0x22100008, 4);
+    qtest_writel(qts, 0x2210000c, 2);
+    qtest_writel(qts, 0x22100010, 12);
+    qtest_writel(qts, 0x22100014, 16);
+    qtest_writel(qts, 0x22100018, 0);
+    qtest_writel(qts, 0x2210001c, 1);
+    qtest_writel(qts, 0x22100020, 2);
+    qtest_writel(qts, 0x2210002c, 3);
+    qtest_writel(qts, 0x22100024, 1);
+    g_assert_true(qtest_readl(qts, 0x22100028) & 1);
+    mem_read_bytes(qts, pa_base + 0x500, got, 4);
+    g_assert_cmphex(got[0], ==, 0x33);
+    g_assert_cmphex(got[1], ==, 2);
+    g_assert_cmphex(got[2], ==, 1);
+    g_assert_cmphex(got[3], ==, 0xff);
+
+    /* LDC SID 3: identity frame through translated buffers. */
+    for (y = 0; y < 8; y++) {
+        for (x = 0; x < 8; x++) {
+            in[y * 24 + x * 3 + 0] = (uint8_t)(x * 30 + y * 3 + 5);
+            in[y * 24 + x * 3 + 1] = (uint8_t)(x * 7 + y * 40 + 9);
+            in[y * 24 + x * 3 + 2] = (uint8_t)(x * 11 + y * 13 + 21);
+        }
+    }
+    mem_write_bytes(qts, pa_base + 0x600, in, sizeof(in));
+    qtest_writel(qts, 0x22200000, (uint32_t)(page_iova + 0x600));
+    qtest_writel(qts, 0x22200004, (uint32_t)(page_iova + 0x800));
+    qtest_writel(qts, 0x22200008, 8);
+    qtest_writel(qts, 0x2220000c, 8);
+    qtest_writel(qts, 0x22200010, 8);
+    qtest_writel(qts, 0x22200014, 8);
+    qtest_writel(qts, 0x22200018, 24);
+    qtest_writel(qts, 0x2220001c, 24);
+    qtest_writel(qts, 0x22200020, 0);
+    qtest_writel(qts, 0x22200024, 0);
+    qtest_writel(qts, 0x22200028, 0);
+    qtest_writel(qts, 0x2220002c, 0);
+    qtest_writel(qts, 0x22200038, 3);
+    qtest_writel(qts, 0x22200030, 1);
+    g_assert_true(qtest_readl(qts, 0x22200034) & 1);
+    mem_read_bytes(qts, pa_base + 0x800, out, sizeof(out));
+    g_assert_true(memcmp(in, out, sizeof(in)) == 0);
+
+    /* DPU SID 4: scan out primary plane from translated IOVA. */
+    g_unlink(path);
+    qtest_writel(qts, 0x23000004, 8);
+    qtest_writel(qts, 0x23000008, 8);
+    qtest_writel(qts, 0x23000040, (uint32_t)(page_iova + 0x800));
+    qtest_writel(qts, 0x23000044, 24);
+    qtest_writel(qts, 0x23000048, 0);
+    qtest_writel(qts, 0x2300004c, 8);
+    qtest_writel(qts, 0x23000050, 8);
+    qtest_writel(qts, 0x23000064, 255);
+    qtest_writel(qts, 0x23000068, 1);
+    qtest_writel(qts, 0x23000010, 3);
+    qtest_writel(qts, 0x23000000, 3);
+    g_assert_true(qtest_readl(qts, 0x2300000c) & 1);
+    qtest_qmp_assert_success(qts,
+        "{'execute': 'screendump', 'arguments': {'filename': %s}}", path);
+    g_assert_true(ppm_read(path, &w, &h, &pix));
+    g_assert_cmpint(w, ==, 8);
+    g_assert_cmpint(h, ==, 8);
+    g_assert_cmphex(pix[0], ==, in[0]);
+    g_assert_cmphex(pix[1], ==, in[1]);
+    g_assert_cmphex(pix[2], ==, in[2]);
+    g_free(pix);
+    g_unlink(path);
+
+    /* Fault: PL080 SID 0 to unmapped IOVA -> event queue SID 0. */
+    qtest_writeq(qts, eventq_base, 0);
+    qtest_writeq(qts, eventq_base + 8, 0);
+    platform_pl080_copy4(qts, (uint32_t)(page_iova + 0x2000),
+                         (uint32_t)(page_iova + 0x100));
+    g_assert_cmphex(qtest_readl(qts, eventq_base) & 0xff, ==, 0x10);
+    g_assert_cmphex(qtest_readl(qts, eventq_base + 4), ==, 0);
+
+    qtest_quit(qts);
+
+    /* Same platform SID path with stage-2-only and nested modes. */
+    platform_smmu_run_mode(QSMMU_TM_S2_ONLY);
+    platform_smmu_run_mode(QSMMU_TM_NESTED);
+}
+
 static void fabric_cfg(QTestState *qts, uint32_t master, uint32_t base,
                        uint32_t size, bool apply)
 {
@@ -1827,6 +2008,15 @@ static void test_dma_fabric(void)
     for (i = 0; i < 4; i++) {
         g_assert_cmphex(qtest_readl(qts, dst + i * 4), ==, 0);
     }
+    g_assert_true(qtest_readl(qts, 0x20850018) & 1u);
+    g_assert_cmphex(qtest_readl(qts, 0x2085001c) & ~0xfu, ==, src);
+    g_assert_cmphex(qtest_readl(qts, 0x20850020), ==, 0);
+    g_assert_true(qtest_readl(qts, AUTOVSOC_AP_GICD_BASE +
+                              GICD_ISPENDR + 4) & (1u << 20));
+    qtest_writel(qts, 0x20850024, 1u);
+    g_assert_false(qtest_readl(qts, 0x20850018) & 1u);
+    g_assert_false(qtest_readl(qts, AUTOVSOC_AP_GICD_BASE +
+                               GICD_ISPENDR + 4) & (1u << 20));
     fabric_cfg(qts, 0, 0, 0, false);
     g_assert_false(qtest_readl(qts, 0x20850014) & 1u);
 
@@ -1858,6 +2048,15 @@ static void test_dma_fabric(void)
         g_assert_cmphex(qtest_readb(qts, off + 1), ==, 0);
         g_assert_cmphex(qtest_readb(qts, off + 2), ==, 0);
     }
+
+    g_assert_true(qtest_readl(qts, 0x20850018) & (1u << 1));
+    g_assert_cmphex(qtest_readl(qts, 0x20850020), ==, 1);
+    g_assert_true(qtest_readl(qts, AUTOVSOC_AP_GICD_BASE +
+                              GICD_ISPENDR + 4) & (1u << 20));
+    qtest_writel(qts, 0x20850024, 1u << 1);
+    g_assert_false(qtest_readl(qts, 0x20850018) & (1u << 1));
+    g_assert_false(qtest_readl(qts, AUTOVSOC_AP_GICD_BASE +
+                               GICD_ISPENDR + 4) & (1u << 20));
 
     /* Master 0 is unaffected while master 1 is denied */
     fabric_dma_copy4(qts, src, dst);
@@ -2120,8 +2319,19 @@ static void test_secure_systemc_full(void)
         0x71, 0xb7, 0xa7, 0xd5, 0xba, 0x71, 0xa0, 0xd5,
         0x45, 0x11, 0x3b, 0x87, 0x15, 0xf2, 0xdb, 0xcd,
     };
+    static const uint8_t hmac_4231_1[32] = {
+        0xb0, 0x34, 0x4c, 0x61, 0xd8, 0xdb, 0x38, 0x53,
+        0x5c, 0xa8, 0xaf, 0xce, 0xaf, 0x0b, 0xf1, 0x2b,
+        0x88, 0x1d, 0xc2, 0x00, 0xc9, 0x83, 0x3d, 0xa7,
+        0x26, 0xe9, 0x37, 0x6c, 0x2e, 0x32, 0xcf, 0xf7,
+    };
+    static const uint8_t cmac_tag[16] = {
+        0x07, 0x0a, 0x16, 0xb4, 0x6b, 0x4d, 0x41, 0x44,
+        0xf7, 0x9b, 0xdd, 0x9d, 0xd0, 0x4a, 0x28, 0x7c,
+    };
     uint8_t got[32];
     uint8_t key[32];
+    uint8_t key20[20];
     uint8_t buf96[96];
     uint32_t cap;
     unsigned int i;
@@ -2165,6 +2375,60 @@ static void test_secure_systemc_full(void)
     g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 0);
     mem_read_bytes(qts, scratch + 0x100, got, 16);
     g_assert_true(memcmp(got, aes_ct, 16) == 0);
+    qtest_writel(qts, hsm + 0x34, 7);
+
+    /* HMAC-SHA256 RFC 4231 case 1 through SystemC. */
+    memset(key20, 0x0b, sizeof(key20));
+    mem_write_bytes(qts, scratch, key20, sizeof(key20));
+    qtest_writel(qts, hsm + 0x14, (uint32_t)scratch);
+    qtest_writel(qts, hsm + 0x1c, sizeof(key20));
+    qtest_writel(qts, hsm + 0x20, 1);
+    qtest_writel(qts, hsm + 0x10, 7);
+    g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 0);
+    qtest_writel(qts, hsm + 0x34, 7);
+    mem_write_bytes(qts, scratch, (const uint8_t *)"Hi There", 8);
+    qtest_writel(qts, hsm + 0x14, (uint32_t)scratch);
+    qtest_writel(qts, hsm + 0x18, (uint32_t)(scratch + 0x100));
+    qtest_writel(qts, hsm + 0x1c, 8);
+    qtest_writel(qts, hsm + 0x20, 1);
+    qtest_writel(qts, hsm + 0x10, 2);
+    g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 0);
+    mem_read_bytes(qts, scratch + 0x100, got, 32);
+    g_assert_true(memcmp(got, hmac_4231_1, 32) == 0);
+    qtest_writel(qts, hsm + 0x34, 7);
+
+    /* AES-128-CTR decrypt and AES-CMAC through SystemC. */
+    mem_write_bytes(qts, scratch + 0x200, aes_ct, 16);
+    mem_write_bytes(qts, scratch + 0x210, aes_iv, 16);
+    qtest_writel(qts, hsm + 0x14, (uint32_t)(scratch + 0x200));
+    qtest_writel(qts, hsm + 0x18, (uint32_t)(scratch + 0x300));
+    qtest_writel(qts, hsm + 0x1c, 16);
+    qtest_writel(qts, hsm + 0x20, 2);
+    qtest_writel(qts, hsm + 0x10, 4);
+    g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 0);
+    mem_read_bytes(qts, scratch + 0x300, got, 16);
+    g_assert_true(memcmp(got, aes_pt, 16) == 0);
+    qtest_writel(qts, hsm + 0x34, 7);
+    mem_write_bytes(qts, scratch, aes_pt, 16);
+    qtest_writel(qts, hsm + 0x14, (uint32_t)scratch);
+    qtest_writel(qts, hsm + 0x18, (uint32_t)(scratch + 0x100));
+    qtest_writel(qts, hsm + 0x1c, 16);
+    qtest_writel(qts, hsm + 0x20, 2);
+    qtest_writel(qts, hsm + 0x10, 5);
+    g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 0);
+    mem_read_bytes(qts, scratch + 0x100, got, 16);
+    g_assert_true(memcmp(got, cmac_tag, 16) == 0);
+    qtest_writel(qts, hsm + 0x34, 7);
+
+    /* Bad key slot -> error result + error IRQ status. */
+    mem_write_bytes(qts, scratch, (const uint8_t *)"Hi There", 8);
+    qtest_writel(qts, hsm + 0x14, (uint32_t)scratch);
+    qtest_writel(qts, hsm + 0x18, (uint32_t)(scratch + 0x100));
+    qtest_writel(qts, hsm + 0x1c, 8);
+    qtest_writel(qts, hsm + 0x20, 15);
+    qtest_writel(qts, hsm + 0x10, 2);
+    g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 2);
+    g_assert_true(qtest_readl(qts, hsm + 0x2c) & 2);
     qtest_writel(qts, hsm + 0x34, 7);
 
     /* ECDSA P-256 verify through SystemC/OpenSSL. */
@@ -2231,10 +2495,23 @@ static void test_secure_systemc_full(void)
     g_assert_cmphex(qtest_readl(qts, bc + 0x10), ==, 0);
     g_assert_true(qtest_readl(qts, bc + 0x44) & 1);
 
+    /* Secdebug lifecycle on the SystemC module (persists across SEC reset). */
+    qtest_writel(qts, 0x24300008, 1);
+    qtest_writel(qts, 0x24300004, 1);
+    g_assert_cmphex(qtest_readl(qts, 0x24300000), ==, 1);
+    qtest_writel(qts, 0x24300004, 2);
+    g_assert_cmphex(qtest_readl(qts, 0x24300000), ==, 2);
+    g_assert_cmphex(qtest_readl(qts, 0x2430000c), ==, 2);
+    qtest_writel(qts, 0x24300008, 1);
+    g_assert_cmphex(qtest_readl(qts, 0x2430000c), ==, 2);
+    qtest_writel(qts, 0x24300004, 3);
+    g_assert_cmphex(qtest_readl(qts, 0x24300000), ==, 3);
+
     /* SEC domain reset propagates to SystemC HSM/TRNG modules. */
     qtest_writel(qts, 0x24200008, 1);
     qtest_writel(qts, 0x10000000, 1u << 3);
     g_assert_cmphex(qtest_readl(qts, 0x24200008), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, 0x24300000), ==, 3);
     qtest_writel(qts, hsm + 0x20, 3);
     qtest_writel(qts, hsm + 0x10, 2);
     g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 2);
@@ -2245,6 +2522,96 @@ static void test_secure_systemc_full(void)
     g_assert_cmphex(qtest_readl(qts, 0x24200008), ==, 0);
     g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 0);
 
+    qtest_quit(qts);
+    g_unlink(sock);
+}
+
+static void test_secure_systemc_boot_negative(void)
+{
+    char sock[160];
+    QTestState *qts;
+    const uintptr_t bc = 0x10008000;
+    const uint64_t img_addr = 0x80020100;
+    static const char img[] = "AUTOVSOC-IMAGE-V1";
+    static const uint8_t tag[32] = {
+        0x6b, 0x1c, 0x95, 0x86, 0x68, 0xe3, 0x8d, 0x02,
+        0xf8, 0x71, 0xa1, 0x65, 0xcb, 0xf7, 0x7d, 0x68,
+        0x1f, 0x1b, 0xbc, 0xe2, 0xf0, 0xa1, 0x71, 0xdc,
+        0xf1, 0xbd, 0x9e, 0xb0, 0xae, 0xb7, 0x6e, 0x54,
+    };
+    uint8_t key[32];
+
+    /* Session 1: wrong key, corrupt image, bad length. */
+    qts = qtest_init_sc("scboot1", "secure-backend=systemc", sock,
+                        sizeof sock);
+    if (!qts) {
+        return;
+    }
+    memset(key, 0x43, sizeof(key));
+    boot_load_key(qts, key, sizeof(key));
+    mem_write_bytes(qts, img_addr, (const uint8_t *)img, 17);
+    mem_write_bytes(qts, img_addr + 17, tag, 32);
+    qtest_writel(qts, bc + 0x00, (uint32_t)img_addr);
+    qtest_writel(qts, bc + 0x04, 17);
+    qtest_writel(qts, bc + 0x18, 1);
+    qtest_writel(qts, bc + 0x08, 1);
+    g_assert_cmphex(qtest_readl(qts, bc + 0x0c), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, bc + 0x10), ==, 0);
+
+    memset(key, 0x42, sizeof(key));
+    boot_load_key(qts, key, sizeof(key));
+    mem_write_bytes(qts, img_addr, (const uint8_t *)img, 17);
+    mem_write_bytes(qts, img_addr + 17, tag, 32);
+    qtest_writeb(qts, img_addr, 'X');
+    qtest_writel(qts, bc + 0x18, 2);
+    qtest_writel(qts, bc + 0x08, 1);
+    g_assert_cmphex(qtest_readl(qts, bc + 0x0c), ==, 1);
+    qtest_writel(qts, bc + 0x04, 0);
+    qtest_writel(qts, bc + 0x08, 1);
+    g_assert_cmphex(qtest_readl(qts, bc + 0x0c), ==, 5);
+    qtest_quit(qts);
+    g_unlink(sock);
+
+    /* Session 2: revoked OTP word 14 bit 0 -> REVOKED. */
+    qts = qtest_init_sc("scboot2", "secure-backend=systemc", sock,
+                        sizeof sock);
+    if (!qts) {
+        return;
+    }
+    memset(key, 0x42, sizeof(key));
+    boot_load_key(qts, key, sizeof(key));
+    qtest_writel(qts, 0x24100004, 14);
+    qtest_writel(qts, 0x24100000, 1);
+    qtest_writel(qts, 0x24100008, 1);
+    mem_write_bytes(qts, img_addr, (const uint8_t *)img, 17);
+    mem_write_bytes(qts, img_addr + 17, tag, 32);
+    qtest_writel(qts, bc + 0x00, (uint32_t)img_addr);
+    qtest_writel(qts, bc + 0x04, 17);
+    qtest_writel(qts, bc + 0x18, 1);
+    qtest_writel(qts, bc + 0x08, 1);
+    g_assert_cmphex(qtest_readl(qts, bc + 0x0c), ==, 3);
+    qtest_quit(qts);
+    g_unlink(sock);
+
+    /* Session 3: RMA lifecycle -> LIFECYCLE_DENY. */
+    qts = qtest_init_sc("scboot3", "secure-backend=systemc", sock,
+                        sizeof sock);
+    if (!qts) {
+        return;
+    }
+    memset(key, 0x42, sizeof(key));
+    boot_load_key(qts, key, sizeof(key));
+    qtest_writel(qts, 0x24300004, 1);
+    qtest_writel(qts, 0x24300004, 2);
+    qtest_writel(qts, 0x24300004, 3);
+    g_assert_cmphex(qtest_readl(qts, 0x24300000), ==, 3);
+    mem_write_bytes(qts, img_addr, (const uint8_t *)img, 17);
+    mem_write_bytes(qts, img_addr + 17, tag, 32);
+    qtest_writel(qts, bc + 0x00, (uint32_t)img_addr);
+    qtest_writel(qts, bc + 0x04, 17);
+    qtest_writel(qts, bc + 0x18, 1);
+    qtest_writel(qts, bc + 0x08, 1);
+    g_assert_cmphex(qtest_readl(qts, bc + 0x0c), ==, 4);
     qtest_quit(qts);
     g_unlink(sock);
 }
@@ -2318,6 +2685,12 @@ static void test_video_systemc(void)
     for (x = 0; x < 2 * 16; x++) {
         g_assert_cmphex(qtest_readb(qts, dst + x), ==, 0);
     }
+    g_assert_true(qtest_readl(qts, 0x20850018) & (1u << 2));
+    g_assert_cmphex(qtest_readl(qts, 0x20850020), ==, 2);
+    g_assert_true(qtest_readl(qts, AUTOVSOC_AP_GICD_BASE +
+                              GICD_ISPENDR + 4) & (1u << 20));
+    qtest_writel(qts, 0x20850024, 1u << 2);
+    g_assert_false(qtest_readl(qts, 0x20850018) & (1u << 2));
     fabric_cfg(qts, 2, 0, 0, false);
     g_assert_false(qtest_readl(qts, 0x20850014) & (1u << 2));
     qtest_writel(qts, isp + 0x34, 3);
@@ -2375,6 +2748,12 @@ static void test_video_systemc(void)
     for (x = 0; x < sizeof(out); x++) {
         g_assert_cmphex(out[x], ==, 0);
     }
+    g_assert_true(qtest_readl(qts, 0x20850018) & (1u << 3));
+    g_assert_cmphex(qtest_readl(qts, 0x20850020), ==, 3);
+    g_assert_true(qtest_readl(qts, AUTOVSOC_AP_GICD_BASE +
+                              GICD_ISPENDR + 4) & (1u << 20));
+    qtest_writel(qts, 0x20850024, 1u << 3);
+    g_assert_false(qtest_readl(qts, 0x20850018) & (1u << 3));
     fabric_cfg(qts, 3, 0, 0, false);
     g_assert_false(qtest_readl(qts, 0x20850014) & (1u << 3));
     qtest_writel(qts, ldc + 0x40, 3);
@@ -2596,11 +2975,14 @@ int main(int argc, char **argv)
     qtest_add_func("autovsoc-v1/system-integration", test_system_integration);
     qtest_add_func("autovsoc-v1/m85-irq", test_m85_irq);
     qtest_add_func("autovsoc-v1/smmu-pcie", test_smmu_pcie);
+    qtest_add_func("autovsoc-v1/platform-smmu", test_platform_smmu);
     qtest_add_func("autovsoc-v1/dma-fabric", test_dma_fabric);
     qtest_add_func("autovsoc-v1/secure-systemc-smoke",
                    test_secure_systemc_smoke);
     qtest_add_func("autovsoc-v1/secure-systemc-full",
                    test_secure_systemc_full);
+    qtest_add_func("autovsoc-v1/secure-systemc-boot-negative",
+                   test_secure_systemc_boot_negative);
     qtest_add_func("autovsoc-v1/video-systemc", test_video_systemc);
     qtest_add_func("autovsoc-v1/video-systemc-pipeline",
                    test_video_systemc_pipeline);

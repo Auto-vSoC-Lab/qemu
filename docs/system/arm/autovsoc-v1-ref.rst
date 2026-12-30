@@ -2,7 +2,7 @@ Auto-vSoC v1 Reference Machine (``autovsoc-v1-ref``)
 ====================================================
 
 ``autovsoc-v1-ref`` is a heterogeneous functional machine modelling the
-Auto-vSoC v1 platform from ``AutovSoC_v1_QEMU_SystemC_Simulation_Spec_v0.3``:
+Auto-vSoC v1 platform from ``AutovSoC_v1_QEMU_SystemC_Simulation_Spec_v0.5``:
 two Cortex-A720AE, two Cortex-R52 and two independent Cortex-M85 processors
 (SCP and Secure Island Security Processor). The NPU is not modelled.
 
@@ -82,7 +82,7 @@ Memory map
    * - AP GICv3 distributor / redistributor
      - ``0x1100_0000`` / ``0x110A_0000``
      - 64 KiB / 2x128 KiB
-   * - SMMUv3 (``arm-smmuv3``, PCIe master only)
+   * - SMMUv3 (``arm-smmuv3``, PCIe + platform SID 0..4)
      - ``0x1200_0000``
      - 128 KiB
    * - Safety GICv3 distributor / redistributor
@@ -137,7 +137,7 @@ Interrupt map
 * AP GICv3 (first-cpu-index 0, num-irq 96): SPI 0 UART0, 1 CAN-FD, 2 Ethernet,
   3 I2C, 4 SPI, 5 GPIO, 6 DMA, 7 timer, 8 watchdog, 9 CSI, 10 ISP, 11 LDC,
   12 DPU, 13 mailbox, 14 HSM status, 15 security alert, 16-19 SMMUv3
-  (evtq, priq, cmd_sync, gerror).
+  (evtq, priq, cmd_sync, gerror), 20 DMA fabric denied-access fault.
 * Safety GICv3 (first-cpu-index 2, num-irq 96): SPI 0 mailbox, 1 timer,
   2 watchdog, 3 security alert, 4 HSM status.
 * SCP M85 NVIC: 0 UART1, 1 mailbox, 2 timer, 3 watchdog, 4 security alert,
@@ -170,10 +170,16 @@ Devices
   (identity and radial bilinear correction), ``autovsoc-dpu`` (two planes,
   RGB888/ARGB8888, QEMU console scanout).
 * PCIe/SMMU: GPEX PCIe host bridge (ECAM/MMIO/PIO) with an ``iommu-testdev``
-  endpoint and the official ``arm-smmuv3`` (stage nested) translating PCIe
-  DMA; only PCIe masters are translated, platform DMA uses the fabric.
+  endpoint and the official ``arm-smmuv3`` (stage nested). The same SMMUv3
+  instance exposes platform AddressSpaces for internal masters with fixed
+  StreamIDs: PL080=0, CSI=1, ISP=2, LDC=3, DPU=4 (``platform_masters=true``
+  QOM property; PCIe endpoint SID remains its BDF 8).
 * DMA fabric (``autovsoc-dma-fabric``): per-master AddressSpace relay and
-  deny-policy register window at ``0x2085_0000`` for PL080/CSI/ISP/LDC/DPU.
+  config/fault register window at ``0x2085_0000`` for PL080/CSI/ISP/LDC/DPU.
+  Each master's relay forwards through its SMMUv3 platform AddressSpace
+  (pass-through when SMMU disabled). Denied accesses set sticky
+  FAULT_STATUS/FAULT_ADDR/FAULT_MASTER (W1C FAULT_CLEAR) and raise AP SPI 20;
+  denied read returns 0 and denied write is dropped without memory corruption.
 
 Usage
 -----
@@ -221,8 +227,10 @@ HSM, OTP, TRNG, secdebug, CSI, ISP, LDC, DPU.
   (notifications before the first client connection are not queued).
 * No NPU (deferred from v1).
 * No TCM model for Cortex-M85; ``0x0410_0000`` window unmapped.
-* SMMUv3 covers PCIe DMA masters through GPEX only; platform SMMU translation
-  remains the DMA fabric abstraction (not full SMMUv3).
+* SMMUv3 covers PCIe DMA masters through GPEX and platform DMA masters via
+  fixed platform StreamIDs (POC, stage-1 translation/fault verified in
+  ``platform-smmu``; ATS/PRI remain PCI-only). The DMA fabric abstraction
+  remains the default policy layer in front of SMMUv3.
 * HSM ECDSA P-256 verification requires a QEMU crypto backend with
   ``QCryptoAkCipher`` support (e.g. nettle/hogweed or gcrypt); when absent the
   capability bit is clear and secure boot uses the HMAC-SHA256 profile.  The

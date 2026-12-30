@@ -8,6 +8,10 @@
  *   0x0C CFG_APPLY  (WO: set deny range for CFG_MASTER)
  *   0x10 CFG_CLEAR  (WO: clear deny range for CFG_MASTER)
  *   0x14 DENY_MASK  (RO)
+ *   0x18 FAULT_STATUS (RO: sticky per-master denied-access bits)
+ *   0x1C FAULT_ADDR   (RO: last denied address)
+ *   0x20 FAULT_MASTER (RO: last denied master id)
+ *   0x24 FAULT_CLEAR  (WO W1C: clear FAULT_STATUS bits)
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -27,15 +31,32 @@ static bool fabric_is_denied(struct AutoVSocDmaFabricMaster *m, hwaddr addr)
     return m->deny && addr >= m->deny_base && addr < end;
 }
 
+static void fabric_record_fault(struct AutoVSocDmaFabricMaster *m,
+                                hwaddr addr)
+{
+    AutoVSocDmaFabric *s = m->fabric;
+
+    s->fault_status |= 1u << m->master_id;
+    s->fault_addr = (uint32_t)addr;
+    s->fault_master = m->master_id;
+    qemu_set_irq(s->irq, s->fault_status != 0);
+}
+
+static AddressSpace *fabric_downstream_as(struct AutoVSocDmaFabricMaster *m)
+{
+    return m->downstream_as ? m->downstream_as : &address_space_memory;
+}
+
 static uint64_t fabric_relay_read(void *opaque, hwaddr addr, unsigned int size)
 {
     struct AutoVSocDmaFabricMaster *m = opaque;
     uint64_t val = 0;
 
     if (fabric_is_denied(m, addr)) {
+        fabric_record_fault(m, addr);
         return 0;
     }
-    address_space_read(&address_space_memory, addr, MEMTXATTRS_UNSPECIFIED,
+    address_space_read(fabric_downstream_as(m), addr, MEMTXATTRS_UNSPECIFIED,
                        &val, size);
     return le64_to_cpu(val);
 }
@@ -47,10 +68,11 @@ static void fabric_relay_write(void *opaque, hwaddr addr, uint64_t value,
     uint64_t val;
 
     if (fabric_is_denied(m, addr)) {
+        fabric_record_fault(m, addr);
         return;
     }
     val = cpu_to_le64(value);
-    address_space_rw(&address_space_memory, addr, MEMTXATTRS_UNSPECIFIED,
+    address_space_rw(fabric_downstream_as(m), addr, MEMTXATTRS_UNSPECIFIED,
                      &val, size, true);
 }
 
@@ -82,6 +104,12 @@ static uint64_t fabric_cfg_read(void *opaque, hwaddr offset, unsigned int size)
             }
         }
         return mask;
+    case 0x18:
+        return s->fault_status;
+    case 0x1c:
+        return s->fault_addr;
+    case 0x20:
+        return s->fault_master;
     default:
         return 0;
     }
@@ -94,11 +122,6 @@ static void fabric_cfg_write(void *opaque, hwaddr offset, uint64_t value,
     struct AutoVSocDmaFabricMaster *m;
     uint32_t v = (uint32_t)value;
 
-    if (s->cfg_master >= AUTOVSOC_DMA_NUM_MASTERS &&
-        (offset == 0x0c || offset == 0x10)) {
-        return;
-    }
-    m = &s->masters[s->cfg_master];
     switch (offset) {
     case 0x00:
         s->cfg_master = v;
@@ -110,14 +133,27 @@ static void fabric_cfg_write(void *opaque, hwaddr offset, uint64_t value,
         s->cfg_size = v;
         break;
     case 0x0c:
+        if (s->cfg_master >= AUTOVSOC_DMA_NUM_MASTERS) {
+            return;
+        }
+        m = &s->masters[s->cfg_master];
         m->deny = true;
         m->deny_base = s->cfg_base;
         m->deny_size = s->cfg_size;
         break;
     case 0x10:
+        if (s->cfg_master >= AUTOVSOC_DMA_NUM_MASTERS) {
+            return;
+        }
+        m = &s->masters[s->cfg_master];
         m->deny = false;
         m->deny_base = 0;
         m->deny_size = 0;
+        break;
+    case 0x24:
+        s->fault_status &=
+            ~(v & ((1u << AUTOVSOC_DMA_NUM_MASTERS) - 1));
+        qemu_set_irq(s->irq, s->fault_status != 0);
         break;
     default:
         break;
@@ -144,6 +180,14 @@ AddressSpace *autovsoc_dma_fabric_master_as(AutoVSocDmaFabric *s,
 {
     assert(master < AUTOVSOC_DMA_NUM_MASTERS);
     return &s->masters[master].as;
+}
+
+void autovsoc_dma_fabric_set_master_downstream(AutoVSocDmaFabric *s,
+                                               unsigned int master,
+                                               AddressSpace *as)
+{
+    assert(master < AUTOVSOC_DMA_NUM_MASTERS);
+    s->masters[master].downstream_as = as;
 }
 
 static void autovsoc_dma_fabric_init(Object *obj)
@@ -175,6 +219,7 @@ static void autovsoc_dma_fabric_realize(DeviceState *dev, Error **errp)
     memory_region_init_io(&s->iomem, OBJECT(s), &fabric_cfg_ops, s,
                           TYPE_AUTOVSOC_DMA_FABRIC, 0x1000);
     sysbus_init_mmio(sbd, &s->iomem);
+    sysbus_init_irq(sbd, &s->irq);
 }
 
 static void autovsoc_dma_fabric_reset(DeviceState *dev)
@@ -186,6 +231,10 @@ static void autovsoc_dma_fabric_reset(DeviceState *dev)
     s->cfg_base = 0;
     s->cfg_size = 0;
     s->cfg_enable = 0;
+    s->fault_status = 0;
+    s->fault_addr = 0;
+    s->fault_master = 0;
+    qemu_set_irq(s->irq, 0);
     for (i = 0; i < AUTOVSOC_DMA_NUM_MASTERS; i++) {
         s->masters[i].deny = false;
         s->masters[i].deny_base = 0;

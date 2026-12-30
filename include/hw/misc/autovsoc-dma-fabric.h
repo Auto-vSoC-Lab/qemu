@@ -13,6 +13,7 @@
 #define HW_MISC_AUTOVSOC_DMA_FABRIC_H
 
 #include "hw/core/sysbus.h"
+#include "hw/core/irq.h"
 #include "system/memory.h"
 #include "qom/object.h"
 
@@ -36,22 +37,30 @@ struct AutoVSocDmaFabricMaster {
     uint32_t deny_base;
     uint32_t deny_size;
     uint32_t master_id;
+    AddressSpace *downstream_as;
 };
 
 struct AutoVSocDmaFabric {
     SysBusDevice parent_obj;
 
     MemoryRegion iomem;
+    qemu_irq irq;
     struct AutoVSocDmaFabricMaster masters[AUTOVSOC_DMA_NUM_MASTERS];
     uint32_t cfg_master;
     uint32_t cfg_base;
     uint32_t cfg_size;
     uint32_t cfg_enable;
+    uint32_t fault_status;
+    uint32_t fault_addr;
+    uint32_t fault_master;
 };
 
 MemoryRegion *autovsoc_dma_fabric_master_mem(AutoVSocDmaFabric *s,
                                              unsigned int master);
 AddressSpace *autovsoc_dma_fabric_master_as(AutoVSocDmaFabric *s,
                                             unsigned int master);
+void autovsoc_dma_fabric_set_master_downstream(AutoVSocDmaFabric *s,
+                                               unsigned int master,
+                                               AddressSpace *as);
 
 #endif /* HW_MISC_AUTOVSOC_DMA_FABRIC_H */

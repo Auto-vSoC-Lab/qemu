@@ -868,7 +868,7 @@ static int smmuv3_decode_config(IOMMUMemoryRegion *mr, SMMUTransCfg *cfg,
                                 SMMUEventInfo *event)
 {
     SMMUDevice *sdev = container_of(mr, SMMUDevice, iommu);
-    uint32_t sid = smmu_get_sid(sdev);
+    uint32_t sid = smmu_sdev_sid(sdev);
     SMMUv3State *s = sdev->smmu;
     int ret;
     STE ste;
@@ -920,13 +920,13 @@ static SMMUTransCfg *smmuv3_get_config(SMMUDevice *sdev, SMMUEventInfo *event)
     cfg = g_hash_table_lookup(bc->configs, sdev);
     if (cfg) {
         sdev->cfg_cache_hits++;
-        trace_smmuv3_config_cache_hit(smmu_get_sid(sdev),
+        trace_smmuv3_config_cache_hit(smmu_sdev_sid(sdev),
                             sdev->cfg_cache_hits, sdev->cfg_cache_misses,
                             100 * sdev->cfg_cache_hits /
                             (sdev->cfg_cache_hits + sdev->cfg_cache_misses));
     } else {
         sdev->cfg_cache_misses++;
-        trace_smmuv3_config_cache_miss(smmu_get_sid(sdev),
+        trace_smmuv3_config_cache_miss(smmu_sdev_sid(sdev),
                             sdev->cfg_cache_hits, sdev->cfg_cache_misses,
                             100 * sdev->cfg_cache_hits /
                             (sdev->cfg_cache_hits + sdev->cfg_cache_misses));
@@ -947,7 +947,7 @@ static void smmuv3_flush_config(SMMUDevice *sdev)
     SMMUv3State *s = sdev->smmu;
     SMMUState *bc = &s->smmu_state;
 
-    trace_smmu_config_cache_inv(smmu_get_sid(sdev));
+    trace_smmu_config_cache_inv(smmu_sdev_sid(sdev));
     g_hash_table_remove(bc->configs, sdev);
 }
 
@@ -1083,7 +1083,7 @@ static IOMMUTLBEntry smmuv3_translate(IOMMUMemoryRegion *mr, hwaddr addr,
 {
     SMMUDevice *sdev = container_of(mr, SMMUDevice, iommu);
     SMMUv3State *s = sdev->smmu;
-    uint32_t sid = smmu_get_sid(sdev);
+    uint32_t sid = smmu_sdev_sid(sdev);
     SMMUEventInfo event = {.type = SMMU_EVT_NONE,
                            .sid = sid,
                            .inval_ste_allowed = false};
@@ -2318,10 +2318,17 @@ static int smmuv3_notify_flag_changed(IOMMUMemoryRegion *iommu,
     }
 
     if (new & IOMMU_NOTIFIER_MAP) {
-        error_setg(errp,
-                   "device %02x.%02x.%x requires iommu MAP notifier which is "
-                   "not currently supported", pci_bus_num(sdev->bus),
-                   PCI_SLOT(sdev->devfn), PCI_FUNC(sdev->devfn));
+        if (sdev->is_platform) {
+            error_setg(errp,
+                       "platform device sid %u requires iommu MAP notifier "
+                       "which is not currently supported",
+                       sdev->platform_sid);
+        } else {
+            error_setg(errp,
+                       "device %02x.%02x.%x requires iommu MAP notifier which "
+                       "is not currently supported", pci_bus_num(sdev->bus),
+                       PCI_SLOT(sdev->devfn), PCI_FUNC(sdev->devfn));
+        }
         return -EINVAL;
     }
 

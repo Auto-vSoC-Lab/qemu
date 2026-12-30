@@ -122,6 +122,8 @@ typedef struct SMMUDevice {
     void               *smmu;
     PCIBus             *bus;
     int                devfn;
+    uint32_t           platform_sid;
+    bool               is_platform;
     IOMMUMemoryRegion  iommu;
     AddressSpace       as;
     uint32_t           cfg_cache_hits;
@@ -154,6 +156,7 @@ struct SMMUState {
     MemoryRegion iomem;
 
     GHashTable *smmu_pcibus_by_busptr;
+    GHashTable *platform_sdev_by_sid;
     GHashTable *configs; /* cache for configuration data */
     GHashTable *iotlb;
     SMMUPciBus *smmu_pcibus_by_bus_num[SMMU_PCI_BUS_MAX];
@@ -162,6 +165,7 @@ struct SMMUState {
     uint8_t bus_num;
     PCIBus *primary_bus;
     bool smmu_per_bus; /* SMMU is specific to the primary_bus */
+    bool platform_masters; /* allow platform (non-PCI) masters */
     MemoryRegion *memory;
     AddressSpace memory_as;
     MemoryRegion *secure_memory;
@@ -191,11 +195,23 @@ SMMUPciBus *smmu_get_sbus(SMMUState *s, PCIBus *bus);
 /* Initialize SMMUDevice handle associated to a SMMUPciBus */
 void smmu_init_sdev(SMMUState *s, SMMUDevice *sdev, PCIBus *bus, int devfn);
 
-/* Return the stream ID of an SMMU device */
-static inline uint16_t smmu_get_sid(SMMUDevice *sdev)
+/* Return the stream ID of an SMMU device (PCI BDF or platform SID). */
+static inline uint32_t smmu_sdev_sid(SMMUDevice *sdev)
 {
+    if (sdev->is_platform) {
+        return sdev->platform_sid;
+    }
     return PCI_BUILD_BDF(pci_bus_num(sdev->bus), sdev->devfn);
 }
+
+static inline uint16_t smmu_get_sid(SMMUDevice *sdev)
+{
+    return (uint16_t)smmu_sdev_sid(sdev);
+}
+
+/* Register a platform (non-PCI) master with a fixed StreamID. */
+AddressSpace *smmu_register_platform_master(SMMUState *s, uint32_t sid,
+                                            const char *name, Error **errp);
 
 /**
  * smmu_ptw - Perform the page table walk for a given iova / access flags

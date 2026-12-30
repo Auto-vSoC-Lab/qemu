@@ -86,6 +86,7 @@
 #define AUTOVSOC_V1_AP_SPI_HSM_STATUS  14
 #define AUTOVSOC_V1_AP_SPI_SEC_ALERT   15
 #define AUTOVSOC_V1_AP_SPI_SMMU        16 /* 16..19: evtq, priq, cmd_sync, gerror */
+#define AUTOVSOC_V1_AP_SPI_FABRIC_ERR  20 /* DMA fabric denied-access fault */
 
 #define AUTOVSOC_V1_SMMU_BASE          0x12000000ULL
 #define AUTOVSOC_V1_SMMU_SIZE          0x00020000ULL
