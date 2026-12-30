@@ -81,7 +81,7 @@ static bool dpu_compose(AutoVSocDpuState *s)
             return false;
         }
         buf = g_malloc(buf_size);
-        address_space_rw(&address_space_memory, pl->base_addr,
+        address_space_rw(s->dma_as, pl->base_addr,
                          MEMTXATTRS_UNSPECIFIED, buf, buf_size, false);
 
         for (dy = 0; dy < pl->height; dy++) {
@@ -265,6 +265,9 @@ static void dpu_realize(DeviceState *dev, Error **errp)
                           TYPE_AUTOVSOC_DPU, 0x1000);
     sysbus_init_mmio(sbd, &s->iomem);
     sysbus_init_irq(sbd, &s->irq);
+    if (!s->dma_as) {
+        s->dma_as = &address_space_memory;
+    }
     s->con = qemu_graphic_console_create(dev, 0, &dpu_gfx_ops, s);
 }
 

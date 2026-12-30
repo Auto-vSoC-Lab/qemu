@@ -27,6 +27,7 @@
 #include "hw/misc/autovsoc-hsm.h"
 #include "hw/misc/autovsoc-bootctrl.h"
 #include "hw/misc/autovsoc-video.h"
+#include "hw/misc/autovsoc-dma-fabric.h"
 #include "hw/core/split-irq.h"
 #include "hw/i2c/designware_i2c.h"
 #include "hw/pci/pci.h"
@@ -71,6 +72,8 @@ static void autovsoc_v1_soc_init(Object *obj)
     object_initialize_child(obj, "isp", &s->isp, TYPE_AUTOVSOC_ISP);
     object_initialize_child(obj, "ldc", &s->ldc, TYPE_AUTOVSOC_LDC);
     object_initialize_child(obj, "dpu", &s->dpu, TYPE_AUTOVSOC_DPU);
+    object_initialize_child(obj, "dma-fabric", &s->dma_fabric,
+                            TYPE_AUTOVSOC_DMA_FABRIC);
 }
 
 static void autovsoc_v1_soc_reset_domain(AutoVSocV1State *s,
@@ -241,9 +244,18 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
                                                 s, i));
     }
 
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->dma_fabric), &local_err)) {
+        error_propagate(errp, local_err);
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->dma_fabric), 0,
+                    AUTOVSOC_V1_FABRIC_BASE);
+
     s->dma = qdev_new(TYPE_PL080);
     object_property_add_child(OBJECT(s), "dma0", OBJECT(s->dma));
-    object_property_set_link(OBJECT(s->dma), "downstream", OBJECT(sysmem),
+    object_property_set_link(OBJECT(s->dma), "downstream",
+                             OBJECT(autovsoc_dma_fabric_master_mem(
+                                 &s->dma_fabric, AUTOVSOC_DMA_MASTER_PL080)),
                              &error_abort);
     if (!sysbus_realize(SYS_BUS_DEVICE(s->dma), &local_err)) {
         error_propagate(errp, local_err);
@@ -523,6 +535,14 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
                                                       AUTOVSOC_V1_NVIC_SEC_BOOTCTRL));
     }
 
+    s->csi.dma_as = autovsoc_dma_fabric_master_as(&s->dma_fabric,
+                                                  AUTOVSOC_DMA_MASTER_CSI);
+    s->isp.dma_as = autovsoc_dma_fabric_master_as(&s->dma_fabric,
+                                                  AUTOVSOC_DMA_MASTER_ISP);
+    s->ldc.dma_as = autovsoc_dma_fabric_master_as(&s->dma_fabric,
+                                                  AUTOVSOC_DMA_MASTER_LDC);
+    s->dpu.dma_as = autovsoc_dma_fabric_master_as(&s->dma_fabric,
+                                                  AUTOVSOC_DMA_MASTER_DPU);
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->csi), &local_err)) {
         error_propagate(errp, local_err);
         return;

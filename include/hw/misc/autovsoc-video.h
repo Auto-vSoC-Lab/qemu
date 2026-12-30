@@ -9,6 +9,7 @@
 
 #include "hw/core/sysbus.h"
 #include "hw/core/irq.h"
+#include "system/memory.h"
 #include "ui/console.h"
 #include "qom/object.h"
 
@@ -31,6 +32,7 @@ struct AutoVSocCsiState {
     SysBusDevice parent_obj;
     MemoryRegion iomem;
     qemu_irq irq;
+    AddressSpace *dma_as;
     uint32_t ctl;
     uint32_t src_sel;
     uint32_t width;
@@ -47,6 +49,7 @@ struct AutoVSocIspState {
     SysBusDevice parent_obj;
     MemoryRegion iomem;
     qemu_irq irq;
+    AddressSpace *dma_as;
     uint32_t src_addr;
     uint32_t dest_addr;
     uint32_t src_w;
@@ -65,6 +68,7 @@ struct AutoVSocLdcState {
     SysBusDevice parent_obj;
     MemoryRegion iomem;
     qemu_irq irq;
+    AddressSpace *dma_as;
     uint32_t src_addr;
     uint32_t dest_addr;
     uint32_t src_w;
@@ -100,6 +104,7 @@ struct AutoVSocDpuState {
     SysBusDevice parent_obj;
     MemoryRegion iomem;
     qemu_irq irq;
+    AddressSpace *dma_as;
     QemuConsole *con;
     uint32_t ctrl;
     uint32_t disp_w;

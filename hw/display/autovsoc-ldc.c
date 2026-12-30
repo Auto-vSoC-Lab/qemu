@@ -89,7 +89,7 @@ static void ldc_run(AutoVSocLdcState *s)
     }
     src = g_malloc(s->src_stride * s->src_h);
     dst = g_malloc(s->dest_stride * s->dest_h);
-    address_space_rw(&address_space_memory, s->src_addr,
+    address_space_rw(s->dma_as, s->src_addr,
                      MEMTXATTRS_UNSPECIFIED, src,
                      s->src_stride * s->src_h, false);
     memset(dst, 0, s->dest_stride * s->dest_h);
@@ -123,7 +123,7 @@ static void ldc_run(AutoVSocLdcState *s)
         }
     }
 
-    address_space_rw(&address_space_memory, s->dest_addr,
+    address_space_rw(s->dma_as, s->dest_addr,
                      MEMTXATTRS_UNSPECIFIED, dst,
                      s->dest_stride * s->dest_h, true);
     g_free(src);
@@ -210,6 +210,9 @@ static void ldc_realize(DeviceState *dev, Error **errp)
                           TYPE_AUTOVSOC_LDC, 0x1000);
     sysbus_init_mmio(sbd, &s->iomem);
     sysbus_init_irq(sbd, &s->irq);
+    if (!s->dma_as) {
+        s->dma_as = &address_space_memory;
+    }
 }
 
 static void ldc_class_init(ObjectClass *oc, const void *data)

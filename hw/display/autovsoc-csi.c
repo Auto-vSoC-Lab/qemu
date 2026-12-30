@@ -50,7 +50,7 @@ static void csi_run(AutoVSocCsiState *s)
             row[x * 3 + 1] = (uint8_t)((x * 7 + y * 2 + s->src_sel * 31) & 0xff);
             row[x * 3 + 2] = (uint8_t)((x * 11 + y * 13 + s->src_sel * 7) & 0xff);
         }
-        address_space_rw(&address_space_memory,
+        address_space_rw(s->dma_as,
                          s->dest_addr + y * s->stride,
                          MEMTXATTRS_UNSPECIFIED, row, s->stride, true);
     }
@@ -134,6 +134,9 @@ static void csi_realize(DeviceState *dev, Error **errp)
                           TYPE_AUTOVSOC_CSI, 0x1000);
     sysbus_init_mmio(sbd, &s->iomem);
     sysbus_init_irq(sbd, &s->irq);
+    if (!s->dma_as) {
+        s->dma_as = &address_space_memory;
+    }
 }
 
 static void csi_class_init(ObjectClass *oc, const void *data)

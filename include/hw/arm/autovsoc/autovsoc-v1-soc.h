@@ -20,6 +20,7 @@
 #include "hw/misc/autovsoc-hsm.h"
 #include "hw/misc/autovsoc-bootctrl.h"
 #include "hw/misc/autovsoc-video.h"
+#include "hw/misc/autovsoc-dma-fabric.h"
 #include "qom/object.h"
 
 #define TYPE_AUTOVSOC_V1_SOC "autovsoc-v1-soc"
@@ -49,6 +50,7 @@ struct AutoVSocV1State {
     AutoVSocIspState isp;
     AutoVSocLdcState ldc;
     AutoVSocDpuState dpu;
+    AutoVSocDmaFabric dma_fabric;
     DeviceState *dma;
     DeviceState *canfd;
     DeviceState *eth;

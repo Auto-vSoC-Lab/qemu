@@ -1778,6 +1778,106 @@ static void test_smmu_pcie(void)
     qtest_quit(qts);
 }
 
+static void fabric_cfg(QTestState *qts, uint32_t master, uint32_t base,
+                       uint32_t size, bool apply)
+{
+    qtest_writel(qts, 0x20850000, master);
+    if (apply) {
+        qtest_writel(qts, 0x20850004, base);
+        qtest_writel(qts, 0x20850008, size);
+        qtest_writel(qts, 0x2085000c, 1);
+    } else {
+        qtest_writel(qts, 0x20850010, 1);
+    }
+}
+
+static void fabric_dma_copy4(QTestState *qts, uint32_t src, uint32_t dst)
+{
+    unsigned int i;
+
+    for (i = 0; i < 4; i++) {
+        qtest_writel(qts, dst + i * 4, 0);
+    }
+    qtest_writel(qts, 0x21000030, 1);
+    qtest_writel(qts, 0x21000100, src);
+    qtest_writel(qts, 0x21000104, dst);
+    qtest_writel(qts, 0x21000108, 0);
+    qtest_writel(qts, 0x2100010c,
+                 0x80000000u | (2u << 18) | (2u << 21) | 0x0c000000u | 4);
+    qtest_writel(qts, 0x21000110, 0x8001);
+}
+
+static void test_dma_fabric(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    const uint32_t src = 0x80001000u;
+    const uint32_t dst = 0x01002000u;
+    const uint32_t csi_dst = 0x80030000u;
+    unsigned int i;
+
+    for (i = 0; i < 4; i++) {
+        qtest_writel(qts, src + i * 4, 0x11110000u + i);
+    }
+
+    /* Deny PL080 (master 0) to DRAM: copy reads zeros */
+    fabric_cfg(qts, 0, 0x80000000u, 0x100000u, true);
+    g_assert_true(qtest_readl(qts, 0x20850014) & 1u);
+    fabric_dma_copy4(qts, src, dst);
+    for (i = 0; i < 4; i++) {
+        g_assert_cmphex(qtest_readl(qts, dst + i * 4), ==, 0);
+    }
+    fabric_cfg(qts, 0, 0, 0, false);
+    g_assert_false(qtest_readl(qts, 0x20850014) & 1u);
+
+    fabric_dma_copy4(qts, src, dst);
+    for (i = 0; i < 4; i++) {
+        g_assert_cmphex(qtest_readl(qts, dst + i * 4), ==, 0x11110000u + i);
+    }
+
+    /* Deny CSI (master 1) to its destination range */
+    fabric_cfg(qts, 1, csi_dst, 0x1000u, true);
+    g_assert_true(qtest_readl(qts, 0x20850014) & (1u << 1));
+    for (i = 0; i < 8 * 24; i++) {
+        qtest_writeb(qts, csi_dst + i, 0);
+    }
+    qtest_writel(qts, 0x22000000, 1);
+    qtest_writel(qts, 0x22000004, 0);
+    qtest_writel(qts, 0x22000008, 8);
+    qtest_writel(qts, 0x2200000c, 8);
+    qtest_writel(qts, 0x22000010, 0);
+    qtest_writel(qts, 0x22000014, csi_dst);
+    qtest_writel(qts, 0x22000018, 24);
+    qtest_writel(qts, 0x22000024, 3);
+    qtest_writel(qts, 0x2200001c, 1);
+    g_assert_true(qtest_readl(qts, 0x22000028) & 1);
+    {
+        uint64_t off = csi_dst + 7 * 24 + 7 * 3;
+
+        g_assert_cmphex(qtest_readb(qts, off + 0), ==, 0);
+        g_assert_cmphex(qtest_readb(qts, off + 1), ==, 0);
+        g_assert_cmphex(qtest_readb(qts, off + 2), ==, 0);
+    }
+
+    /* Master 0 is unaffected while master 1 is denied */
+    fabric_dma_copy4(qts, src, dst);
+    for (i = 0; i < 4; i++) {
+        g_assert_cmphex(qtest_readl(qts, dst + i * 4), ==, 0x11110000u + i);
+    }
+
+    fabric_cfg(qts, 1, 0, 0, false);
+    qtest_writel(qts, 0x2200002c, 3);
+    qtest_writel(qts, 0x2200001c, 1);
+    {
+        uint64_t off = csi_dst + 7 * 24 + 7 * 3;
+
+        g_assert_cmphex(qtest_readb(qts, off + 0), ==, (7 * 3 + 7 * 5) & 0xff);
+        g_assert_cmphex(qtest_readb(qts, off + 1), ==, (7 * 7 + 7 * 2) & 0xff);
+        g_assert_cmphex(qtest_readb(qts, off + 2), ==, (7 * 11 + 7 * 13) & 0xff);
+    }
+
+    qtest_quit(qts);
+}
+
 static void wait_for_byte(QTestState *qts, uint64_t addr, uint8_t expected)
 {
     unsigned int i;
@@ -1905,6 +2005,7 @@ int main(int argc, char **argv)
     qtest_add_func("autovsoc-v1/system-integration", test_system_integration);
     qtest_add_func("autovsoc-v1/m85-irq", test_m85_irq);
     qtest_add_func("autovsoc-v1/smmu-pcie", test_smmu_pcie);
+    qtest_add_func("autovsoc-v1/dma-fabric", test_dma_fabric);
     /* firewall check lives in cpu-probe (APP probe reads denied sec SRAM) */
 
     return g_test_run();

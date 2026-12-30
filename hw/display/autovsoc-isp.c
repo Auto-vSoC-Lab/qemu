@@ -61,7 +61,7 @@ static void isp_run(AutoVSocIspState *s)
     in = g_malloc(w * bpp_in);
     out = g_malloc(s->dest_stride);
     for (y = 0; y < h; y++) {
-        address_space_rw(&address_space_memory,
+        address_space_rw(s->dma_as,
                          s->src_addr + y * s->src_stride,
                          MEMTXATTRS_UNSPECIFIED, in, w * bpp_in, false);
         memset(out, 0, s->dest_stride);
@@ -75,7 +75,7 @@ static void isp_run(AutoVSocIspState *s)
                 out[x * 4 + 3] = 0xff;          /* A */
             }
         }
-        address_space_rw(&address_space_memory,
+        address_space_rw(s->dma_as,
                          s->dest_addr + y * s->dest_stride,
                          MEMTXATTRS_UNSPECIFIED, out, s->dest_stride, true);
     }
@@ -156,6 +156,9 @@ static void isp_realize(DeviceState *dev, Error **errp)
                           TYPE_AUTOVSOC_ISP, 0x1000);
     sysbus_init_mmio(sbd, &s->iomem);
     sysbus_init_irq(sbd, &s->irq);
+    if (!s->dma_as) {
+        s->dma_as = &address_space_memory;
+    }
 }
 
 static void isp_class_init(ObjectClass *oc, const void *data)
