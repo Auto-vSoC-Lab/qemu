@@ -2100,8 +2100,29 @@ static void test_secure_systemc_full(void)
         0x49, 0xd0, 0x36, 0x60, 0xb2, 0x49, 0xb1, 0x9b,
         0x0f, 0x64, 0x10, 0x89, 0x26, 0x59, 0xd7, 0xa0,
     };
+    static const uint8_t ecdsa_pub64[64] = {
+        0x78, 0x8e, 0x38, 0xb2, 0x00, 0x67, 0x3e, 0xc0,
+        0x3e, 0x28, 0x71, 0x64, 0x4f, 0x8d, 0xed, 0x84,
+        0xc4, 0xdd, 0x43, 0xaa, 0x39, 0xd2, 0xdd, 0x0f,
+        0x33, 0x3d, 0x73, 0x64, 0x2d, 0x93, 0xc4, 0x3c,
+        0x12, 0x15, 0x6d, 0x6f, 0xbf, 0xcb, 0xce, 0x06,
+        0xa9, 0xbb, 0xe7, 0xa7, 0x7c, 0xf0, 0x4b, 0x6d,
+        0x90, 0x23, 0x6e, 0xc7, 0xb2, 0xb4, 0x4e, 0x8c,
+        0xcb, 0xa6, 0x26, 0xbb, 0x53, 0x7c, 0x30, 0x9d,
+    };
+    static const uint8_t ecdsa_sig64[64] = {
+        0xce, 0x7c, 0xcc, 0x3e, 0x50, 0x01, 0xf2, 0x3e,
+        0xd9, 0x27, 0xfb, 0x32, 0x4a, 0x7b, 0x4c, 0x97,
+        0x1d, 0x9c, 0x34, 0x00, 0x6b, 0xb4, 0xb0, 0x16,
+        0xc0, 0x0c, 0x68, 0x94, 0x2f, 0xf7, 0x76, 0x7e,
+        0x22, 0xdd, 0x61, 0x3c, 0xf2, 0xb1, 0xf5, 0x0e,
+        0x53, 0xff, 0x7e, 0x0e, 0xca, 0x12, 0xe5, 0x36,
+        0x71, 0xb7, 0xa7, 0xd5, 0xba, 0x71, 0xa0, 0xd5,
+        0x45, 0x11, 0x3b, 0x87, 0x15, 0xf2, 0xdb, 0xcd,
+    };
     uint8_t got[32];
     uint8_t key[32];
+    uint8_t buf96[96];
     uint32_t cap;
     unsigned int i;
 
@@ -2146,6 +2167,30 @@ static void test_secure_systemc_full(void)
     g_assert_true(memcmp(got, aes_ct, 16) == 0);
     qtest_writel(qts, hsm + 0x34, 7);
 
+    /* ECDSA P-256 verify through SystemC/OpenSSL. */
+    mem_write_bytes(qts, scratch, ecdsa_pub64, 64);
+    qtest_writel(qts, hsm + 0x14, (uint32_t)scratch);
+    qtest_writel(qts, hsm + 0x1c, 64);
+    qtest_writel(qts, hsm + 0x20, 3);
+    qtest_writel(qts, hsm + 0x10, 7);
+    g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 0);
+    qtest_writel(qts, hsm + 0x34, 7);
+    memcpy(buf96, sha_abc, 32);
+    memcpy(buf96 + 32, ecdsa_sig64, 64);
+    mem_write_bytes(qts, scratch + 0x400, buf96, 96);
+    qtest_writel(qts, hsm + 0x14, (uint32_t)(scratch + 0x400));
+    qtest_writel(qts, hsm + 0x18, 0);
+    qtest_writel(qts, hsm + 0x1c, 96);
+    qtest_writel(qts, hsm + 0x20, 3);
+    qtest_writel(qts, hsm + 0x10, 6);
+    g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 0);
+    qtest_writel(qts, hsm + 0x34, 7);
+    buf96[0] ^= 1;
+    mem_write_bytes(qts, scratch + 0x400, buf96, 96);
+    qtest_writel(qts, hsm + 0x10, 6);
+    g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 5);
+    qtest_writel(qts, hsm + 0x34, 7);
+
     /* Alert fan-out: SystemC HSM IRQ -> QEMU GIC wires. */
     qtest_writel(qts, hsm + 0x30, 4);
     qtest_writel(qts, hsm + 0x08, 2);
@@ -2185,6 +2230,14 @@ static void test_secure_systemc_full(void)
     g_assert_cmphex(qtest_readl(qts, bc + 0x0c), ==, 2);
     g_assert_cmphex(qtest_readl(qts, bc + 0x10), ==, 0);
     g_assert_true(qtest_readl(qts, bc + 0x44) & 1);
+
+    /* SEC domain reset propagates to SystemC HSM/TRNG modules. */
+    qtest_writel(qts, 0x24200008, 1);
+    qtest_writel(qts, 0x10000000, 1u << 3);
+    g_assert_cmphex(qtest_readl(qts, 0x24200008), ==, 0);
+    qtest_writel(qts, hsm + 0x20, 3);
+    qtest_writel(qts, hsm + 0x10, 2);
+    g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 2);
 
     qtest_quit(qts);
     g_unlink(sock);
@@ -2245,6 +2298,35 @@ static void test_video_systemc(void)
     qtest_writel(qts, isp + 0x24, 1);
     g_assert_true(qtest_readl(qts, isp + 0x28) & 2);
 
+    /* ISP master (2) traverses the QEMU DMA fabric: deny drops writes. */
+    qtest_writel(qts, isp + 0x1c, 1);
+    fabric_cfg(qts, 2, (uint32_t)dst, 0x100u, true);
+    g_assert_true(qtest_readl(qts, 0x20850014) & (1u << 2));
+    for (x = 0; x < 2 * 16; x++) {
+        qtest_writeb(qts, dst + x, 0);
+    }
+    qtest_writel(qts, isp + 0x2c, 3);
+    qtest_writel(qts, isp + 0x34, 3);
+    qtest_writel(qts, isp + 0x24, 1);
+    g_assert_true(qtest_readl(qts, isp + 0x28) & 1);
+    for (x = 0; x < 2 * 16; x++) {
+        g_assert_cmphex(qtest_readb(qts, dst + x), ==, 0);
+    }
+    fabric_cfg(qts, 2, 0, 0, false);
+    g_assert_false(qtest_readl(qts, 0x20850014) & (1u << 2));
+    qtest_writel(qts, isp + 0x34, 3);
+    qtest_writel(qts, isp + 0x24, 1);
+    g_assert_true(qtest_readl(qts, isp + 0x28) & 1);
+    {
+        uint8_t got[4];
+
+        mem_read_bytes(qts, dst, got, 4);
+        g_assert_cmphex(got[0], ==, 0x33);
+        g_assert_cmphex(got[1], ==, 2);
+        g_assert_cmphex(got[2], ==, 1);
+        g_assert_cmphex(got[3], ==, 0xff);
+    }
+
     /* LDC identity and radial modes through SystemC TLM. */
     for (y = 0; y < 8; y++) {
         for (x = 0; x < 8; x++) {
@@ -2271,6 +2353,27 @@ static void test_video_systemc(void)
     g_assert_true(qtest_readl(qts, ldc + 0x34) & 1);
     g_assert_true(qtest_readl(qts, AUTOVSOC_AP_GICD_BASE +
                               GICD_ISPENDR + 4) & (1u << 11));
+    mem_read_bytes(qts, dst, out, sizeof(out));
+    g_assert_true(memcmp(out, in, sizeof(in)) == 0);
+
+    /* LDC master (3) also traverses the QEMU DMA fabric. */
+    fabric_cfg(qts, 3, (uint32_t)dst, 0x400u, true);
+    g_assert_true(qtest_readl(qts, 0x20850014) & (1u << 3));
+    for (x = 0; x < sizeof(out); x++) {
+        qtest_writeb(qts, dst + x, 0);
+    }
+    qtest_writel(qts, ldc + 0x40, 3);
+    qtest_writel(qts, ldc + 0x30, 1);
+    g_assert_true(qtest_readl(qts, ldc + 0x34) & 1);
+    mem_read_bytes(qts, dst, out, sizeof(out));
+    for (x = 0; x < sizeof(out); x++) {
+        g_assert_cmphex(out[x], ==, 0);
+    }
+    fabric_cfg(qts, 3, 0, 0, false);
+    g_assert_false(qtest_readl(qts, 0x20850014) & (1u << 3));
+    qtest_writel(qts, ldc + 0x40, 3);
+    qtest_writel(qts, ldc + 0x30, 1);
+    g_assert_true(qtest_readl(qts, ldc + 0x34) & 1);
     mem_read_bytes(qts, dst, out, sizeof(out));
     g_assert_true(memcmp(out, in, sizeof(in)) == 0);
 
@@ -2301,6 +2404,11 @@ static void test_video_systemc(void)
     qtest_writel(qts, ldc + 0x08, 0);
     qtest_writel(qts, ldc + 0x30, 1);
     g_assert_true(qtest_readl(qts, ldc + 0x34) & 2);
+
+    /* APP domain reset propagates to SystemC ISP/LDC modules. */
+    qtest_writel(qts, 0x10000000, 1u);
+    g_assert_cmphex(qtest_readl(qts, isp + 0x08), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, ldc + 0x08), ==, 0);
 
     qtest_quit(qts);
     g_unlink(sock);
@@ -2404,6 +2512,50 @@ static void test_video_systemc_pipeline(void)
     g_unlink(sock);
 }
 
+static void test_all_systemc(void)
+{
+    char sock[160];
+    QTestState *qts = qtest_init_sc("all",
+                                    "secure-backend=systemc,"
+                                    "video-backend=systemc",
+                                    sock, sizeof sock);
+    static const uint8_t rgb[3] = { 1, 2, 3 };
+    uint8_t argb[4];
+
+    if (!qts) {
+        return;
+    }
+
+    /* Secure and video SystemC proxies share one bridge connection. */
+    g_assert_cmphex(qtest_readl(qts, 0x24000000), ==, 0x00010000);
+    g_assert_true(qtest_readl(qts, 0x24000004) & 0x20);
+    qtest_writel(qts, 0x24200008, 1);
+    g_assert_cmphex(qtest_readl(qts, 0x24200004), ==, 3);
+    qtest_writel(qts, 0x24200008, 0);
+
+    mem_write_bytes(qts, 0x80033000, rgb, sizeof(rgb));
+    qtest_writel(qts, 0x22100000, 0x80033000);
+    qtest_writel(qts, 0x22100004, 0x80033010);
+    qtest_writel(qts, 0x22100008, 1);
+    qtest_writel(qts, 0x2210000c, 1);
+    qtest_writel(qts, 0x22100010, 3);
+    qtest_writel(qts, 0x22100014, 4);
+    qtest_writel(qts, 0x22100018, 0);
+    qtest_writel(qts, 0x2210001c, 1);
+    qtest_writel(qts, 0x22100020, 2);
+    qtest_writel(qts, 0x2210002c, 3);
+    qtest_writel(qts, 0x22100024, 1);
+    g_assert_true(qtest_readl(qts, 0x22100028) & 1);
+    mem_read_bytes(qts, 0x80033010, argb, sizeof(argb));
+    g_assert_cmphex(argb[0], ==, 3);
+    g_assert_cmphex(argb[1], ==, 2);
+    g_assert_cmphex(argb[2], ==, 1);
+    g_assert_cmphex(argb[3], ==, 0xff);
+
+    qtest_quit(qts);
+    g_unlink(sock);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -2446,6 +2598,7 @@ int main(int argc, char **argv)
     qtest_add_func("autovsoc-v1/video-systemc", test_video_systemc);
     qtest_add_func("autovsoc-v1/video-systemc-pipeline",
                    test_video_systemc_pipeline);
+    qtest_add_func("autovsoc-v1/all-systemc", test_all_systemc);
     /* firewall check lives in cpu-probe (APP probe reads denied sec SRAM) */
 
     return g_test_run();

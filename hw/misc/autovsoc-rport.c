@@ -232,7 +232,10 @@ static void rp_handle_remote_access(AutoVSocRport *s, AutoVSocRportPkt *p)
     uint32_t len = 0, width = 0, stream_width = 0;
     uint32_t resp = RP_RESP_BUS_GENERIC_ERR;
     bool is_write = (p->cmd == RP_CMD_WRITE);
+    AddressSpace *as = &address_space_memory;
+    uint16_t master_id;
     uint8_t *buf = NULL;
+    guint i;
 
     if (!rp_parse_busaccess(p->body, p->len, &addr, &attr, &len,
                             &width, &stream_width)) {
@@ -241,6 +244,16 @@ static void rp_handle_remote_access(AutoVSocRport *s, AutoVSocRportPkt *p)
     if (attr & RP_BUS_ATTR_EXT_BASE) {
         error_report("autovsoc-rport: unexpected EXT_BASE request");
         return;
+    }
+    master_id = lduw_be_p(p->body + 36);
+    for (i = 0; s->master_as && i < s->master_as->len; i++) {
+        AutoVSocRportMasterAs *m =
+            &g_array_index(s->master_as, AutoVSocRportMasterAs, i);
+
+        if (m->master_id == master_id) {
+            as = m->as;
+            break;
+        }
     }
 
     if (len <= RP_MAX_TXN_SIZE && addr + len >= addr) {
@@ -254,7 +267,7 @@ static void rp_handle_remote_access(AutoVSocRport *s, AutoVSocRportPkt *p)
             }
         }
         if (resp == RP_RESP_OK) {
-            MemTxResult r = address_space_rw(&address_space_memory, addr,
+            MemTxResult r = address_space_rw(as, addr,
                                              MEMTXATTRS_UNSPECIFIED, buf,
                                              len, is_write);
             if (r != MEMTX_OK) {
@@ -378,6 +391,7 @@ static bool rp_ensure_connected(AutoVSocRport *s)
     if (!rp_send_hello(s)) {
         return false;
     }
+    s->hello_sent = true;
     return true;
 }
 
@@ -441,6 +455,30 @@ void autovsoc_rport_add_irq(AutoVSocRport *s, uint32_t dev, uint32_t line,
         s->irqs = g_array_new(FALSE, TRUE, sizeof(AutoVSocRportIrq));
     }
     g_array_append_val(s->irqs, e);
+}
+
+void autovsoc_rport_set_master_as(AutoVSocRport *s, uint16_t master_id,
+                                  AddressSpace *as)
+{
+    AutoVSocRportMasterAs e = { .master_id = master_id, .as = as };
+
+    if (!s->master_as) {
+        s->master_as = g_array_new(FALSE, TRUE, sizeof(AutoVSocRportMasterAs));
+    }
+    g_array_append_val(s->master_as, e);
+}
+
+void autovsoc_rport_ctrl(AutoVSocRport *s, uint32_t module_dev)
+{
+    uint8_t buf[4];
+
+    /* Never connect or block for reset notifications. */
+    if (!s || s->fd < 0 || !s->hello_sent) {
+        return;
+    }
+    stl_le_p(buf, 0);
+    autovsoc_rport_txn(s, AUTOVSOC_RPORT_DEV_CTRL, module_dev, buf,
+                       sizeof buf, true);
 }
 
 static void autovsoc_rport_instance_init(Object *obj)
@@ -589,6 +627,15 @@ static void autovsoc_rport_proxy_realize(DeviceState *dev, Error **errp)
     sysbus_init_mmio(sbd, &s->iomem);
 }
 
+static void autovsoc_rport_proxy_reset(DeviceState *dev)
+{
+    AutoVSocRportProxy *s = AUTOVSOC_RPORT_PROXY(dev);
+
+    if (s->rport) {
+        autovsoc_rport_ctrl(s->rport, s->dev_id);
+    }
+}
+
 static void autovsoc_rport_proxy_class_init(ObjectClass *oc, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(oc);
@@ -601,6 +648,7 @@ static void autovsoc_rport_proxy_class_init(ObjectClass *oc, const void *data)
     };
 
     dc->realize = autovsoc_rport_proxy_realize;
+    device_class_set_legacy_reset(dc, autovsoc_rport_proxy_reset);
     device_class_set_props(dc, props);
     dc->user_creatable = false;
 }

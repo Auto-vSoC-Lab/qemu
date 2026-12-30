@@ -216,8 +216,9 @@ HSM, OTP, TRNG, secdebug, CSI, ISP, LDC, DPU.
 * SystemC/TLM co-simulation is optional (``secure-backend`` /
   ``video-backend``), default remains QEMU-native; the bridge implements the
   legacy remote-port v4.x busaccess layout (no extended caps/ATS).
-  SystemC-only DMA paths bypass the QEMU DMA fabric and reset requests are not
-  forwarded to SystemC modules across a reset domain.
+  SystemC ISP/LDC DMA is routed through the DMA fabric via master ids 2/3;
+  reset domains propagate reset notifications to connected SystemC modules
+  (notifications before the first client connection are not queued).
 * No NPU (deferred from v1).
 * No TCM model for Cortex-M85; ``0x0410_0000`` window unmapped.
 * SMMUv3 covers PCIe DMA masters through GPEX only; platform SMMU translation

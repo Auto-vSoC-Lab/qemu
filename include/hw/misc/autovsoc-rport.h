@@ -15,6 +15,7 @@
 
 #include "hw/core/sysbus.h"
 #include "hw/core/irq.h"
+#include "system/memory.h"
 #include "qom/object.h"
 
 #define TYPE_AUTOVSOC_RPORT "autovsoc-rport"
@@ -46,6 +47,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(AutoVSocRportProxy, AUTOVSOC_RPORT_PROXY)
 #define AUTOVSOC_RPORT_DEV_LDC        6
 /* Device id used by the SystemC side for guest-memory accesses. */
 #define AUTOVSOC_RPORT_DEV_MEM        20
+/* Device id used by QEMU to request SystemC module resets. */
+#define AUTOVSOC_RPORT_DEV_CTRL       90
 
 struct AutoVSocRportPending {
     uint32_t id;
@@ -62,6 +65,11 @@ typedef struct AutoVSocRportIrq {
     qemu_irq irq;
 } AutoVSocRportIrq;
 
+typedef struct AutoVSocRportMasterAs {
+    uint16_t master_id;
+    AddressSpace *as;
+} AutoVSocRportMasterAs;
+
 struct AutoVSocRport {
     DeviceState parent_obj;
 
@@ -76,6 +84,7 @@ struct AutoVSocRport {
     int pending_depth;
 
     GArray *irqs;
+    GArray *master_as;
 };
 
 struct AutoVSocRportProxy {
@@ -90,6 +99,9 @@ struct AutoVSocRportProxy {
 
 void autovsoc_rport_add_irq(AutoVSocRport *s, uint32_t dev, uint32_t line,
                             qemu_irq irq);
+void autovsoc_rport_set_master_as(AutoVSocRport *s, uint16_t master_id,
+                                  AddressSpace *as);
+void autovsoc_rport_ctrl(AutoVSocRport *s, uint32_t module_dev);
 bool autovsoc_rport_txn(AutoVSocRport *s, uint32_t dev, uint64_t addr,
                         uint8_t *buf, uint32_t len, bool is_write);
 

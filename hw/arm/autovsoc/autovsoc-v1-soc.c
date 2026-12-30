@@ -108,6 +108,9 @@ static void autovsoc_v1_soc_reset_domain(AutoVSocV1State *s,
         if (!s->sc_video) {
             device_cold_reset(DEVICE(&s->isp));
             device_cold_reset(DEVICE(&s->ldc));
+        } else {
+            autovsoc_rport_ctrl(&s->rport, AUTOVSOC_RPORT_DEV_ISP);
+            autovsoc_rport_ctrl(&s->rport, AUTOVSOC_RPORT_DEV_LDC);
         }
         device_cold_reset(DEVICE(&s->dpu));
         break;
@@ -141,6 +144,10 @@ static void autovsoc_v1_soc_reset_domain(AutoVSocV1State *s,
             device_cold_reset(DEVICE(&s->hsm));
             device_cold_reset(DEVICE(&s->trng));
             device_cold_reset(DEVICE(&s->secdebug));
+        } else {
+            autovsoc_rport_ctrl(&s->rport, AUTOVSOC_RPORT_DEV_HSM);
+            autovsoc_rport_ctrl(&s->rport, AUTOVSOC_RPORT_DEV_TRNG);
+            autovsoc_rport_ctrl(&s->rport, AUTOVSOC_RPORT_DEV_SECDEBUG);
         }
         if (s->sec_timer) {
             device_cold_reset(s->sec_timer);
@@ -149,6 +156,8 @@ static void autovsoc_v1_soc_reset_domain(AutoVSocV1State *s,
     case AUTOVSOC_RESET_SEC_ENG:
         if (!s->sc_secure) {
             device_cold_reset(DEVICE(&s->hsm));
+        } else {
+            autovsoc_rport_ctrl(&s->rport, AUTOVSOC_RPORT_DEV_HSM);
         }
         break;
     case AUTOVSOC_RESET_SYSTEM:
@@ -689,6 +698,14 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
                                AUTOVSOC_RPORT_IRQ_LDC,
                                autovsoc_dsu120ae_spi_irq(&s->dsu,
                                                          AUTOVSOC_V1_AP_SPI_LDC));
+        autovsoc_rport_set_master_as(&s->rport, AUTOVSOC_DMA_MASTER_ISP,
+                                     autovsoc_dma_fabric_master_as(
+                                         &s->dma_fabric,
+                                         AUTOVSOC_DMA_MASTER_ISP));
+        autovsoc_rport_set_master_as(&s->rport, AUTOVSOC_DMA_MASTER_LDC,
+                                     autovsoc_dma_fabric_master_as(
+                                         &s->dma_fabric,
+                                         AUTOVSOC_DMA_MASTER_LDC));
     }
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->dpu), &local_err)) {
         error_propagate(errp, local_err);
