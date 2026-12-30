@@ -13,10 +13,6 @@ system_ss.add(when: 'CONFIG_AUTOVSOC_V1_REF', if_true: files(
   'autovsoc-mailbox.c',
   'autovsoc-sysctrl.c',
   'autovsoc-otp.c',
-  'autovsoc-trng.c',
-  'autovsoc-secdebug.c',
-  'autovsoc-hsm.c',
-  'autovsoc-bootctrl.c',
   'autovsoc-dma-fabric.c',
   'autovsoc-rport.c',
 ))

@@ -15,10 +15,6 @@
 #include "hw/misc/autovsoc-mailbox.h"
 #include "hw/misc/autovsoc-sysctrl.h"
 #include "hw/misc/autovsoc-otp.h"
-#include "hw/misc/autovsoc-trng.h"
-#include "hw/misc/autovsoc-secdebug.h"
-#include "hw/misc/autovsoc-hsm.h"
-#include "hw/misc/autovsoc-bootctrl.h"
 #include "hw/misc/autovsoc-video.h"
 #include "hw/misc/autovsoc-dma-fabric.h"
 #include "hw/misc/autovsoc-rport.h"
@@ -43,23 +39,13 @@ struct AutoVSocV1State {
     AutoVSocV1Mailbox mailbox;
     AutoVSocV1Sysctrl sysctrl;
     AutoVSocOtpState otp;
-    AutoVSocTrngState trng;
-    AutoVSocSecdebugState secdebug;
-    AutoVSocHsmState hsm;
-    AutoVSocBootctrlState bootctrl;
     AutoVSocCsiState csi;
-    AutoVSocIspState isp;
-    AutoVSocLdcState ldc;
     AutoVSocDpuState dpu;
     AutoVSocDmaFabric dma_fabric;
     AutoVSocRport rport;
 
-    char *secure_backend;
-    char *video_backend;
     char *rport_socket;
     char *power_model;
-    bool sc_secure;
-    bool sc_video;
 
     DeviceState *dma;
     DeviceState *canfd;

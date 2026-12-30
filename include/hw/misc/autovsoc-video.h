@@ -1,5 +1,5 @@
 /*
- * Auto-vSoC v1 video/display devices: CSI, ISP, LDC, DPU
+ * Auto-vSoC v1 video/display devices: CSI, DPU (ISP/LDC are SystemC TLM)
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -15,12 +15,6 @@
 
 #define TYPE_AUTOVSOC_CSI "autovsoc-csi"
 OBJECT_DECLARE_SIMPLE_TYPE(AutoVSocCsiState, AUTOVSOC_CSI)
-
-#define TYPE_AUTOVSOC_ISP "autovsoc-isp"
-OBJECT_DECLARE_SIMPLE_TYPE(AutoVSocIspState, AUTOVSOC_ISP)
-
-#define TYPE_AUTOVSOC_LDC "autovsoc-ldc"
-OBJECT_DECLARE_SIMPLE_TYPE(AutoVSocLdcState, AUTOVSOC_LDC)
 
 #define TYPE_AUTOVSOC_DPU "autovsoc-dpu"
 OBJECT_DECLARE_SIMPLE_TYPE(AutoVSocDpuState, AUTOVSOC_DPU)
@@ -40,47 +34,6 @@ struct AutoVSocCsiState {
     uint32_t format;
     uint32_t dest_addr;
     uint32_t stride;
-    uint32_t status;
-    uint32_t irq_enable;
-    uint32_t irq_status;
-};
-
-struct AutoVSocIspState {
-    SysBusDevice parent_obj;
-    MemoryRegion iomem;
-    qemu_irq irq;
-    AddressSpace *dma_as;
-    uint32_t src_addr;
-    uint32_t dest_addr;
-    uint32_t src_w;
-    uint32_t src_h;
-    uint32_t src_stride;
-    uint32_t dest_stride;
-    uint32_t src_format;
-    uint32_t dest_format;
-    uint32_t config;
-    uint32_t status;
-    uint32_t irq_enable;
-    uint32_t irq_status;
-};
-
-struct AutoVSocLdcState {
-    SysBusDevice parent_obj;
-    MemoryRegion iomem;
-    qemu_irq irq;
-    AddressSpace *dma_as;
-    uint32_t src_addr;
-    uint32_t dest_addr;
-    uint32_t src_w;
-    uint32_t src_h;
-    uint32_t dest_w;
-    uint32_t dest_h;
-    uint32_t src_stride;
-    uint32_t dest_stride;
-    uint32_t format;
-    uint32_t mode;
-    int32_t k1;
-    int32_t k2;
     uint32_t status;
     uint32_t irq_enable;
     uint32_t irq_status;

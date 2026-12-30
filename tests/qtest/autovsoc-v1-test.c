@@ -20,6 +20,8 @@
 
 #define AUTOVSOC_MACHINE_ARGS "-machine autovsoc-v1-ref -serial none"
 
+static QTestState *qtest_init_sc(const char *tag, char *sock, size_t sock_len);
+
 #define AUTOVSOC_BOOT_ROM_BASE      0x00000000
 #define AUTOVSOC_BOOT_ROM_SIZE      0x00080000
 #define AUTOVSOC_APP_SRAM_BASE      0x01000000
@@ -731,10 +733,14 @@ static void test_otp(void)
 
 static void test_trng(void)
 {
-    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    char sock[160];
+    QTestState *qts = qtest_init_sc("trng", sock, sizeof sock);
     const uintptr_t base = 0x24200000;
     uint32_t v1, v2, w1, w2;
 
+    if (!qts) {
+        return;
+    }
     g_assert_true(qtest_readl(qts, base + 0x04) & 2);
     g_assert_false(qtest_readl(qts, base + 0x04) & 1);
     qtest_writel(qts, base + 0x08, 1);
@@ -751,14 +757,19 @@ static void test_trng(void)
     g_assert_cmphex(w2, ==, v2);
 
     qtest_quit(qts);
+    g_unlink(sock);
 }
 
 static void test_secdebug(void)
 {
-    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    char sock[160];
+    QTestState *qts = qtest_init_sc("secdebug", sock, sizeof sock);
     const uintptr_t base = 0x24300000;
     const uintptr_t sysctrl = 0x10000000;
 
+    if (!qts) {
+        return;
+    }
     g_assert_cmphex(qtest_readl(qts, base + 0x00), ==, 0);
     qtest_writel(qts, base + 0x08, 1);
     g_assert_cmphex(qtest_readl(qts, base + 0x0c), ==, 1);
@@ -781,6 +792,7 @@ static void test_secdebug(void)
     g_assert_cmphex(qtest_readl(qts, base + 0x00), ==, 3);
 
     qtest_quit(qts);
+    g_unlink(sock);
 }
 
 static void mem_write_bytes(QTestState *qts, uint64_t addr,
@@ -805,7 +817,8 @@ static void mem_read_bytes(QTestState *qts, uint64_t addr,
 
 static void test_hsm(void)
 {
-    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    char sock[160];
+    QTestState *qts = qtest_init_sc("hsm", sock, sizeof sock);
     const uintptr_t hsm = 0x24000000;
     const uint64_t scratch = 0x80020000;
     static const uint8_t sha_abc[32] = {
@@ -844,6 +857,9 @@ static void test_hsm(void)
     uint8_t got[32];
     uint32_t cap;
 
+    if (!qts) {
+        return;
+    }
     cap = qtest_readl(qts, hsm + 0x04);
     g_assert_cmphex(cap & 0x1f, ==, 0x1f);
 
@@ -939,6 +955,7 @@ static void test_hsm(void)
     }
 
     qtest_quit(qts);
+    g_unlink(sock);
 }
 
 static void boot_load_key(QTestState *qts, const uint8_t *key, size_t len)
@@ -957,7 +974,8 @@ static void boot_load_key(QTestState *qts, const uint8_t *key, size_t len)
 
 static void test_secure_boot(void)
 {
-    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    char sock[160];
+    QTestState *qts = qtest_init_sc("sboot", sock, sizeof sock);
     const uintptr_t bc = 0x10008000;
     const uint64_t img_addr = 0x80020100;
     static const char img[] = "AUTOVSOC-IMAGE-V1";
@@ -977,6 +995,9 @@ static void test_secure_boot(void)
     uint8_t bad[17];
     unsigned int i;
 
+    if (!qts) {
+        return;
+    }
     memset(key, 0x42, sizeof(key));
     boot_load_key(qts, key, sizeof(key));
 
@@ -1022,6 +1043,7 @@ static void test_secure_boot(void)
     g_assert_cmphex(qtest_readl(qts, bc + 0x10), ==, 0);
 
     qtest_quit(qts);
+    g_unlink(sock);
 }
 
 static void test_secure_boot_revoked_lifecycle(void)
@@ -1036,12 +1058,16 @@ static void test_secure_boot_revoked_lifecycle(void)
         0xf1, 0xbd, 0x9e, 0xb0, 0xae, 0xb7, 0x6e, 0x54,
     };
     uint8_t key[32];
+    char sock[160];
     QTestState *qts;
 
     memset(key, 0x42, sizeof(key));
 
     /* Revoked key (OTP word 14 bit 0) */
-    qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    qts = qtest_init_sc("sbrl1", sock, sizeof sock);
+    if (!qts) {
+        return;
+    }
     boot_load_key(qts, key, sizeof(key));
     qtest_writel(qts, 0x24100004, 14);
     qtest_writel(qts, 0x24100000, 1);
@@ -1055,9 +1081,13 @@ static void test_secure_boot_revoked_lifecycle(void)
     qtest_writel(qts, bc + 0x08, 1);
     g_assert_cmphex(qtest_readl(qts, bc + 0x0c), ==, 3);
     qtest_quit(qts);
+    g_unlink(sock);
 
     /* RMA lifecycle denies boot */
-    qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    qts = qtest_init_sc("sbrl2", sock, sizeof sock);
+    if (!qts) {
+        return;
+    }
     boot_load_key(qts, key, sizeof(key));
     qtest_writel(qts, 0x24300004, 1);
     qtest_writel(qts, 0x24300004, 2);
@@ -1071,13 +1101,18 @@ static void test_secure_boot_revoked_lifecycle(void)
     qtest_writel(qts, bc + 0x08, 1);
     g_assert_cmphex(qtest_readl(qts, bc + 0x0c), ==, 4);
     qtest_quit(qts);
+    g_unlink(sock);
 }
 
 static void test_alert_fanout(void)
 {
-    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    char sock[160];
+    QTestState *qts = qtest_init_sc("alert", sock, sizeof sock);
     const uintptr_t hsm = 0x24000000;
 
+    if (!qts) {
+        return;
+    }
     qtest_writel(qts, hsm + 0x30, 4); /* IRQ_ENABLE alert */
     qtest_writel(qts, hsm + 0x08, 2); /* FORCE_ALERT */
     g_assert_true(qtest_readl(qts, hsm + 0x38) & 1);
@@ -1091,17 +1126,22 @@ static void test_alert_fanout(void)
     g_assert_false(qtest_readl(qts, AUTOVSOC_SAFETY_GICD_BASE +
                                GICD_ISPENDR + 4) & (1u << 3));
     qtest_quit(qts);
+    g_unlink(sock);
 }
 
 static void test_reset_domains_secure(void)
 {
-    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    char sock[160];
+    QTestState *qts = qtest_init_sc("resetsec", sock, sizeof sock);
     const uintptr_t hsm = 0x24000000;
     const uintptr_t otp = 0x24100000;
     const uintptr_t secdebug = 0x24300000;
     const uintptr_t uart1 = 0x20010000;
     uint8_t key[32];
 
+    if (!qts) {
+        return;
+    }
     memset(key, 0x42, sizeof(key));
     boot_load_key(qts, key, sizeof(key));
     qtest_writel(qts, secdebug + 0x04, 1); /* PROVISIONED */
@@ -1136,6 +1176,7 @@ static void test_reset_domains_secure(void)
     g_assert_cmphex(qtest_readl(qts, otp + 0x00), ==, 2);
 
     qtest_quit(qts);
+    g_unlink(sock);
 }
 
 static void test_csi(void)
@@ -1178,12 +1219,16 @@ static void test_csi(void)
 
 static void test_isp(void)
 {
-    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    char sock[160];
+    QTestState *qts = qtest_init_sc("isp", sock, sizeof sock);
     const uintptr_t base = 0x22100000;
     const uint64_t src = 0x80031000;
     const uint64_t dst = 0x80031100;
     unsigned int x, y;
 
+    if (!qts) {
+        return;
+    }
     for (y = 0; y < 2; y++) {
         for (x = 0; x < 4; x++) {
             uint8_t px[3] = { (uint8_t)(x * 10 + 1),
@@ -1222,6 +1267,7 @@ static void test_isp(void)
     qtest_writel(qts, base + 0x24, 1);
     g_assert_true(qtest_readl(qts, base + 0x28) & 2);
     qtest_quit(qts);
+    g_unlink(sock);
 }
 
 static void ldc_ref_sample(const uint8_t *src, int sw, int sh, int stride,
@@ -1257,7 +1303,8 @@ static void ldc_ref_sample(const uint8_t *src, int sw, int sh, int stride,
 
 static void test_ldc(void)
 {
-    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    char sock[160];
+    QTestState *qts = qtest_init_sc("ldc", sock, sizeof sock);
     const uintptr_t base = 0x22200000;
     const uint64_t src = 0x80032000;
     const uint64_t dst = 0x80032100;
@@ -1265,6 +1312,9 @@ static void test_ldc(void)
     uint8_t out[8 * 24];
     unsigned int x, y;
 
+    if (!qts) {
+        return;
+    }
     for (y = 0; y < 8; y++) {
         for (x = 0; x < 8; x++) {
             in[y * 24 + x * 3 + 0] = (uint8_t)(x * 30 + y * 3 + 5);
@@ -1326,6 +1376,7 @@ static void test_ldc(void)
     qtest_writel(qts, base + 0x30, 1);
     g_assert_true(qtest_readl(qts, base + 0x34) & 2);
     qtest_quit(qts);
+    g_unlink(sock);
 }
 
 static bool ppm_read(const char *path, int *w, int *h, uint8_t **pixels)
@@ -1462,7 +1513,8 @@ static void test_dpu(void)
 
 static void test_video_pipeline(void)
 {
-    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    char sock[160];
+    QTestState *qts = qtest_init_sc("vpipe_qemu", sock, sizeof sock);
     const uintptr_t csi = 0x22000000, isp = 0x22100000;
     const uintptr_t ldc = 0x22200000, dpu = 0x23000000;
     const uint64_t csi_out = 0x80034000;
@@ -1473,6 +1525,9 @@ static void test_video_pipeline(void)
     int w = 0, h = 0;
     unsigned int x, y;
 
+    if (!qts) {
+        return;
+    }
     /* CSI: 8x8 RGB888 pattern */
     qtest_writel(qts, csi + 0x00, 1);
     qtest_writel(qts, csi + 0x04, 0);
@@ -1551,11 +1606,13 @@ static void test_video_pipeline(void)
     }
     g_free(pix);
     qtest_quit(qts);
+    g_unlink(sock);
 }
 
 static void test_system_integration(void)
 {
-    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    char sock[160];
+    QTestState *qts = qtest_init_sc("sysint", sock, sizeof sock);
     const uint64_t scratch = 0x80020000;
     const uintptr_t hsm = 0x24000000;
     const uintptr_t bc = 0x10008000;
@@ -1576,6 +1633,9 @@ static void test_system_integration(void)
     const uint32_t tx_data[2] = { 0xa1b2c3d4, 0x55667788 };
     unsigned int i;
 
+    if (!qts) {
+        return;
+    }
     /* mailbox */
     qtest_writel(qts, 0x10010020, 1);
     g_assert_true(qtest_readl(qts, 0x11000200 + 4) & (1u << 13));
@@ -1637,6 +1697,7 @@ static void test_system_integration(void)
                     ==, 0x1234);
 
     qtest_quit(qts);
+    g_unlink(sock);
 }
 
 static void write_thumb_irq_probe(QTestState *qts,
@@ -1817,7 +1878,8 @@ static void platform_smmu_run_mode(QSMMUTransMode mode)
 
 static void test_platform_smmu(void)
 {
-    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    char sock[160];
+    QTestState *qts = qtest_init_sc("psmmu", sock, sizeof sock);
     const uint64_t page_iova = QSMMU_IOVA & ~0xfffULL;
     uint32_t pa_base;
     uint64_t eventq_base;
@@ -1829,6 +1891,9 @@ static void test_platform_smmu(void)
     int w = 0, h = 0;
     unsigned int i, x, y, sid;
 
+    if (!qts) {
+        return;
+    }
     qsmmu_set_space_offs_ns(0x80000000ULL);
     pa_base = (uint32_t)(qsmmu_space_offset(QSMMU_SPACE_NONSECURE) +
                          (QSMMU_L3_PTE_VAL & QSMMU_PTE_MASK));
@@ -1954,6 +2019,7 @@ static void test_platform_smmu(void)
     g_assert_cmphex(qtest_readl(qts, eventq_base + 4), ==, 0);
 
     qtest_quit(qts);
+    g_unlink(sock);
 
     /* Same platform SID path with stage-2-only and nested modes. */
     platform_smmu_run_mode(QSMMU_TM_S2_ONLY);
@@ -2198,8 +2264,7 @@ static bool spawn_sc_cosim(const char *bin, const char *sock)
     return true;
 }
 
-static QTestState *qtest_init_sc(const char *tag, const char *backend_opts,
-                                 char *sock, size_t sock_len)
+static QTestState *qtest_init_sc(const char *tag, char *sock, size_t sock_len)
 {
     const char *bin = sc_cosim_bin();
     char *args;
@@ -2213,9 +2278,8 @@ static QTestState *qtest_init_sc(const char *tag, const char *backend_opts,
                (int)getpid(), tag);
     g_unlink(sock);
 
-    args = g_strdup_printf("-machine autovsoc-v1-ref,%s,"
-                           "rport-socket=%s -serial none",
-                           backend_opts, sock);
+    args = g_strdup_printf("-machine autovsoc-v1-ref,"
+                           "rport-socket=%s -serial none", sock);
     qts = qtest_init(args);
     g_free(args);
     g_assert_true(g_file_test(sock, G_FILE_TEST_EXISTS));
@@ -2226,8 +2290,7 @@ static QTestState *qtest_init_sc(const char *tag, const char *backend_opts,
 static void test_secure_systemc_smoke(void)
 {
     char sock[160];
-    QTestState *qts = qtest_init_sc("smoke", "secure-backend=systemc",
-                                    sock, sizeof sock);
+    QTestState *qts = qtest_init_sc("smoke", sock, sizeof sock);
     uint64_t x;
     uint32_t expect;
 
@@ -2258,8 +2321,7 @@ static void test_secure_systemc_smoke(void)
 static void test_secure_systemc_full(void)
 {
     char sock[160];
-    QTestState *qts = qtest_init_sc("full", "secure-backend=systemc",
-                                    sock, sizeof sock);
+    QTestState *qts = qtest_init_sc("full", sock, sizeof sock);
     const uintptr_t hsm = 0x24000000;
     const uintptr_t bc = 0x10008000;
     const uint64_t scratch = 0x80020000;
@@ -2542,8 +2604,7 @@ static void test_secure_systemc_boot_negative(void)
     uint8_t key[32];
 
     /* Session 1: wrong key, corrupt image, bad length. */
-    qts = qtest_init_sc("scboot1", "secure-backend=systemc", sock,
-                        sizeof sock);
+    qts = qtest_init_sc("scboot1", sock, sizeof sock);
     if (!qts) {
         return;
     }
@@ -2573,8 +2634,7 @@ static void test_secure_systemc_boot_negative(void)
     g_unlink(sock);
 
     /* Session 2: revoked OTP word 14 bit 0 -> REVOKED. */
-    qts = qtest_init_sc("scboot2", "secure-backend=systemc", sock,
-                        sizeof sock);
+    qts = qtest_init_sc("scboot2", sock, sizeof sock);
     if (!qts) {
         return;
     }
@@ -2594,8 +2654,7 @@ static void test_secure_systemc_boot_negative(void)
     g_unlink(sock);
 
     /* Session 3: RMA lifecycle -> LIFECYCLE_DENY. */
-    qts = qtest_init_sc("scboot3", "secure-backend=systemc", sock,
-                        sizeof sock);
+    qts = qtest_init_sc("scboot3", sock, sizeof sock);
     if (!qts) {
         return;
     }
@@ -2619,8 +2678,7 @@ static void test_secure_systemc_boot_negative(void)
 static void test_video_systemc(void)
 {
     char sock[160];
-    QTestState *qts = qtest_init_sc("video", "video-backend=systemc",
-                                    sock, sizeof sock);
+    QTestState *qts = qtest_init_sc("video", sock, sizeof sock);
     const uintptr_t isp = 0x22100000;
     const uintptr_t ldc = 0x22200000;
     const uint64_t src = 0x80031000;
@@ -2802,8 +2860,7 @@ static void test_video_systemc(void)
 static void test_video_systemc_pipeline(void)
 {
     char sock[160];
-    QTestState *qts = qtest_init_sc("vpipe", "video-backend=systemc",
-                                    sock, sizeof sock);
+    QTestState *qts = qtest_init_sc("vpipe", sock, sizeof sock);
     const uintptr_t csi = 0x22000000, isp = 0x22100000;
     const uintptr_t ldc = 0x22200000, dpu = 0x23000000;
     const uint64_t csi_out = 0x80034000;
@@ -2900,10 +2957,7 @@ static void test_video_systemc_pipeline(void)
 static void test_all_systemc(void)
 {
     char sock[160];
-    QTestState *qts = qtest_init_sc("all",
-                                    "secure-backend=systemc,"
-                                    "video-backend=systemc",
-                                    sock, sizeof sock);
+    QTestState *qts = qtest_init_sc("all", sock, sizeof sock);
     static const uint8_t rgb[3] = { 1, 2, 3 };
     uint8_t argb[4];
 

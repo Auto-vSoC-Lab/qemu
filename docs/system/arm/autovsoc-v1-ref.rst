@@ -170,16 +170,18 @@ mirror behavior at ``0x0C``.
 Devices
 -------
 
-* Secure Island: ``autovsoc-hsm`` (SHA-256, HMAC-SHA256, AES-128/256-CTR,
-  AES-CMAC, internal key slots, completion/error/alert IRQs), ``autovsoc-otp``
-  (write-once fuse array), ``autovsoc-trng`` (deterministic seeded test mode),
-  ``autovsoc-secdebug`` (lifecycle OPEN/PROVISIONED/LOCKED/RMA and secure
-  debug policy), ``autovsoc-v1-bootctrl`` (image signature/rollback/lifecycle
-  verification with release mask).
+* Secure Island: ``autovsoc-otp`` (write-once fuse array, always QEMU).
+  HSM (SHA-256, HMAC-SHA256, AES-128/256-CTR, AES-CMAC, ECDSA P-256, internal
+  key slots), TRNG, secdebug (lifecycle OPEN/PROVISIONED/LOCKED/RMA) and
+  bootctrl (image signature/rollback/lifecycle verification) are SystemC TLM
+  modules served by the common ``autovsoc-cosim`` process through the
+  ``autovsoc-rport`` remote-port bridge; QEMU exposes MMIO proxy windows and
+  forwards IRQ wires.
 * Video/display: ``autovsoc-csi`` (two virtual camera sources, deterministic
-  pattern), ``autovsoc-isp`` (pass-through, RGB888->ARGB8888), ``autovsoc-ldc``
-  (identity and radial bilinear correction), ``autovsoc-dpu`` (two planes,
-  RGB888/ARGB8888, QEMU console scanout).
+  pattern) and ``autovsoc-dpu`` (two planes, RGB888/ARGB8888, QEMU console
+  scanout) are QEMU natives; ISP (pass-through, RGB888->ARGB8888) and LDC
+  (identity and radial bilinear correction) are SystemC TLM modules served by
+  the same ``autovsoc-cosim`` process.
 * PCIe/SMMU: GPEX PCIe host bridge (ECAM/MMIO/PIO) with an ``iommu-testdev``
   endpoint and the official ``arm-smmuv3`` (stage nested). The same SMMUv3
   instance exposes platform AddressSpaces for internal masters with fixed
@@ -201,18 +203,18 @@ Usage
    qemu-system-aarch64 -M autovsoc-v1-ref -S -s -display none   # GDB stub
    qemu-system-aarch64 -M autovsoc-v1-ref,power-model=strict -nographic
 
-Optional SystemC TLM backends (remote-port bridge):
+SystemC TLM bridge (mandatory for secure and ISP/LDC windows):
 
 .. code-block:: bash
 
-   # secure-backend=systemc routes HSM/TRNG/secdebug/bootctrl to SystemC;
-   # video-backend=systemc routes ISP/LDC to SystemC.  QEMU listens on the
-   # unix socket (created at machine realize) and waits for the SystemC client
-   # on the first access to a proxied window.
+   # HSM/TRNG/secdebug/bootctrl (and ISP/LDC) are implemented in SystemC and
+   # served by the common autovsoc-cosim process over remote-port.  QEMU
+   # listens on the unix socket (created at machine realize; default
+   # /tmp/autovsoc-rport-<qemu-pid>.sock) and waits for the SystemC client on
+   # the first access to a SystemC-backed window.
    qemu-system-aarch64 -M autovsoc-v1-ref \
-       -machine secure-backend=systemc,video-backend=systemc,\
-rport-socket=/tmp/autovsoc-rport.sock \
-       -nographic
+       -machine rport-socket=/tmp/autovsoc-rport.sock \
+       -nographic &
    /path/to/autovsoc-cosim /tmp/autovsoc-rport.sock
 
 Testing
@@ -228,24 +230,24 @@ Model fidelity and limitations
 
 QEMU native: PL011, xlnx.versal-canfd, lan9118, designware-i2c, pl022,
 pl061, sp804, sbsa-gwdt, pl080, arm-gicv3, armv7m/nvic.
-QEMU custom functional: autovsoc domain devices, mailbox, sysctrl, bootctrl,
-HSM, OTP, TRNG, secdebug, CSI, ISP, LDC, DPU.
+QEMU custom functional: autovsoc domain devices, mailbox, sysctrl, OTP, CSI,
+DPU, DMA fabric, remote-port bridge.
+SystemC TLM (mandatory via ``autovsoc-cosim``): HSM/SHA/AES/ECDSA/KeyVault,
+TRNG, secdebug, bootctrl, ISP, LDC.
 
-* SystemC/TLM co-simulation is optional (``secure-backend`` /
-  ``video-backend``), default remains QEMU-native; the bridge implements the
-  legacy remote-port v4.x busaccess layout (no extended caps/ATS).
-  SystemC ISP/LDC DMA is routed through the DMA fabric via master ids 2/3;
-  reset domains propagate reset notifications to connected SystemC modules
-  (notifications before the first client connection are not queued).
+* The QEMU-native duplicates of HSM/TRNG/secdebug/bootctrl/ISP/LDC were
+  removed; those windows are remote-port proxies to SystemC.  The bridge
+  implements the legacy remote-port v4.x busaccess layout (no extended
+  caps/ATS). SystemC ISP/LDC DMA is routed through the DMA fabric via master
+  ids 2/3; reset domains propagate reset notifications to connected SystemC
+  modules (notifications before the first client connection are not queued).
 * No NPU (deferred from v1).
 * No TCM model for Cortex-M85; ``0x0410_0000`` window unmapped.
 * SMMUv3 covers PCIe DMA masters through GPEX and platform DMA masters via
   fixed platform StreamIDs (POC, stage-1 translation/fault verified in
   ``platform-smmu``; ATS/PRI remain PCI-only). The DMA fabric abstraction
   remains the default policy layer in front of SMMUv3.
-* HSM ECDSA P-256 verification requires a QEMU crypto backend with
-  ``QCryptoAkCipher`` support (e.g. nettle/hogweed or gcrypt); when absent the
-  capability bit is clear and secure boot uses the HMAC-SHA256 profile.  The
-  SystemC secure backend uses OpenSSL and advertises ECDSA P-256.
+* HSM crypto is implemented in SystemC using OpenSSL (including ECDSA P-256);
+  OTP and all other non-SystemC devices remain QEMU-native.
 * No cycle-accurate timing, bandwidth, power, physical PHY or security
   certification claims.
