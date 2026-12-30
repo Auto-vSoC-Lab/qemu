@@ -57,6 +57,7 @@ struct AutoVSocV1State {
     char *secure_backend;
     char *video_backend;
     char *rport_socket;
+    char *power_model;
     bool sc_secure;
     bool sc_video;
 

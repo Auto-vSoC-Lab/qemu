@@ -156,6 +156,17 @@ APP (0), SAFETY (1), SCP (2), SEC (3), SEC_ENGINE (4), SYSTEM (5).
 volatile state and keys but preserves OTP fuses, lifecycle state and the
 rollback counter; ``SEC_ENGINE`` resets only the HSM engine.
 
+``autovsoc-v1-sysctrl`` also exposes a functional power/clock model:
+``CLOCK_ENABLE``/``CLOCK_STATUS`` (``0x08``/``0x0C``), ``POWER_ENABLE``
+(``0x10``, bits 0..6 APP/SAFETY/SCP/SEC/SEC_ENGINE/VIDEO/DMA_FABRIC),
+``POWER_STATUS`` (``0x14`` = ``POWER_ENABLE & CLOCK_ENABLE[6:0]``),
+sticky ``POWER_FAULT`` (``0x18``) and ``POWER_FAULT_CLEAR`` (``0x1C`` W1C).
+Machine property ``power-model=legacy|strict`` (default ``legacy``):
+in ``strict`` mode ``DOMAIN_RESET`` bits 0..4 are skipped and recorded as
+``POWER_FAULT`` if the domain is not ready (clock enabled + power requested);
+``SYSTEM`` is always allowed. ``CLOCK_ENABLE`` keeps the full 32-bit legacy
+mirror behavior at ``0x0C``.
+
 Devices
 -------
 
@@ -188,6 +199,7 @@ Usage
 
    qemu-system-aarch64 -M autovsoc-v1-ref -nographic
    qemu-system-aarch64 -M autovsoc-v1-ref -S -s -display none   # GDB stub
+   qemu-system-aarch64 -M autovsoc-v1-ref,power-model=strict -nographic
 
 Optional SystemC TLM backends (remote-port bridge):
 

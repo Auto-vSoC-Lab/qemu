@@ -216,6 +216,16 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
     Error *local_err = NULL;
     const char *secure_backend = s->secure_backend ?: "qemu";
     const char *video_backend = s->video_backend ?: "qemu";
+    const char *power_model = s->power_model ?: "legacy";
+    bool strict_power = false;
+
+    if (strcmp(power_model, "legacy") != 0 &&
+        strcmp(power_model, "strict") != 0) {
+        error_setg(errp, "invalid power-model '%s' "
+                   "(expected legacy or strict)", power_model);
+        return;
+    }
+    strict_power = strcmp(power_model, "strict") == 0;
 
     int backend = autovsoc_backend_is_sc(secure_backend, "secure-backend",
                                         errp);
@@ -298,6 +308,7 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->mailbox), 0,
                     AUTOVSOC_V1_MAILBOX_BASE);
 
+    qdev_prop_set_bit(DEVICE(&s->sysctrl), "strict-power", strict_power);
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->sysctrl), &local_err)) {
         error_propagate(errp, local_err);
         return;
@@ -834,6 +845,7 @@ static const Property autovsoc_v1_soc_properties[] = {
     DEFINE_PROP_STRING("secure-backend", AutoVSocV1State, secure_backend),
     DEFINE_PROP_STRING("video-backend", AutoVSocV1State, video_backend),
     DEFINE_PROP_STRING("rport-socket", AutoVSocV1State, rport_socket),
+    DEFINE_PROP_STRING("power-model", AutoVSocV1State, power_model),
 };
 
 static void autovsoc_v1_soc_class_init(ObjectClass *oc, const void *data)

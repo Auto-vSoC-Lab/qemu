@@ -25,6 +25,7 @@ struct AutoVSocV1RefMachineState {
     char *secure_backend;
     char *video_backend;
     char *rport_socket;
+    char *power_model;
 };
 
 #define TYPE_AUTOVSOC_V1_REF_MACHINE MACHINE_TYPE_NAME("autovsoc-v1-ref")
@@ -89,6 +90,27 @@ static void autovsoc_ref_set_rport_socket(Object *obj, const char *val,
     s->rport_socket = g_strdup(val);
 }
 
+static char *autovsoc_ref_get_power_model(Object *obj, Error **errp)
+{
+    AutoVSocV1RefMachineState *s = AUTOVSOC_V1_REF_MACHINE(obj);
+
+    return g_strdup(s->power_model ?: "legacy");
+}
+
+static void autovsoc_ref_set_power_model(Object *obj, const char *val,
+                                         Error **errp)
+{
+    AutoVSocV1RefMachineState *s = AUTOVSOC_V1_REF_MACHINE(obj);
+
+    if (strcmp(val, "legacy") != 0 && strcmp(val, "strict") != 0) {
+        error_setg(errp, "invalid power-model '%s' "
+                   "(expected legacy or strict)", val);
+        return;
+    }
+    g_free(s->power_model);
+    s->power_model = g_strdup(val);
+}
+
 static void autovsoc_v1_ref_instance_init(Object *obj)
 {
     object_property_add_str(obj, "secure-backend",
@@ -100,6 +122,9 @@ static void autovsoc_v1_ref_instance_init(Object *obj)
     object_property_add_str(obj, "rport-socket",
                             autovsoc_ref_get_rport_socket,
                             autovsoc_ref_set_rport_socket);
+    object_property_add_str(obj, "power-model",
+                            autovsoc_ref_get_power_model,
+                            autovsoc_ref_set_power_model);
 }
 
 static void autovsoc_v1_ref_init(MachineState *machine)
@@ -116,6 +141,8 @@ static void autovsoc_v1_ref_init(MachineState *machine)
     if (s->rport_socket) {
         qdev_prop_set_string(DEVICE(&s->soc), "rport-socket", s->rport_socket);
     }
+    qdev_prop_set_string(DEVICE(&s->soc), "power-model",
+                         s->power_model ?: "legacy");
     sysbus_realize(SYS_BUS_DEVICE(&s->soc), &error_fatal);
 
     memory_region_add_subregion(sysmem, AUTOVSOC_V1_DRAM_BASE, machine->ram);

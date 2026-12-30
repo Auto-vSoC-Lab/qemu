@@ -2941,6 +2941,71 @@ static void test_all_systemc(void)
     g_unlink(sock);
 }
 
+static void test_power_sequence(void)
+{
+    QTestState *qts = qtest_init("-machine autovsoc-v1-ref,"
+                                 "power-model=strict -serial none");
+    const uintptr_t sc = 0x10000000;
+    const uintptr_t uart0 = 0x20000000;
+
+    g_assert_cmphex(qtest_readl(qts, sc + 0x08), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, sc + 0x0c), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, sc + 0x10), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, sc + 0x14), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, sc + 0x18), ==, 0);
+
+    /* Reset before power/clock ready is ignored and recorded as fault. */
+    qtest_writel(qts, uart0 + 0x24, 0x1234);
+    qtest_writel(qts, sc + 0x00, 1u);
+    g_assert_cmphex(qtest_readl(qts, uart0 + 0x24), ==, 0x1234);
+    g_assert_true(qtest_readl(qts, sc + 0x18) & 1u);
+    g_assert_false(qtest_readl(qts, sc + 0x04) & 1u);
+    qtest_writel(qts, sc + 0x1c, 1u);
+    g_assert_cmphex(qtest_readl(qts, sc + 0x18), ==, 0);
+
+    /* Power request without clock -> fault, not ready. */
+    qtest_writel(qts, sc + 0x10, 1u);
+    g_assert_cmphex(qtest_readl(qts, sc + 0x10), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, sc + 0x14), ==, 0);
+    g_assert_true(qtest_readl(qts, sc + 0x18) & 1u);
+    qtest_writel(qts, sc + 0x1c, 1u);
+    g_assert_cmphex(qtest_readl(qts, sc + 0x18), ==, 0);
+
+    /* Clock enable -> power ready; APP reset works. */
+    qtest_writel(qts, sc + 0x08, 1u);
+    g_assert_cmphex(qtest_readl(qts, sc + 0x0c), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, sc + 0x14), ==, 1);
+    qtest_writel(qts, sc + 0x00, 1u);
+    g_assert_cmphex(qtest_readl(qts, uart0 + 0x24), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, sc + 0x04), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, sc + 0x18), ==, 0);
+
+    /* SAFETY not ready -> fault and reset skipped. */
+    qtest_writel(qts, sc + 0x00, 2u);
+    g_assert_true(qtest_readl(qts, sc + 0x18) & 2u);
+    g_assert_cmphex(qtest_readl(qts, sc + 0x04), ==, 1);
+    qtest_writel(qts, sc + 0x1c, 2u);
+    g_assert_cmphex(qtest_readl(qts, sc + 0x18), ==, 0);
+
+    /* Request SAFETY power before clock -> fault; enabling clock makes ready. */
+    qtest_writel(qts, sc + 0x10, 3u);
+    g_assert_true(qtest_readl(qts, sc + 0x18) & 2u);
+    qtest_writel(qts, sc + 0x1c, 2u);
+    qtest_writel(qts, sc + 0x08, 3u);
+    g_assert_cmphex(qtest_readl(qts, sc + 0x14), ==, 3);
+    g_assert_cmphex(qtest_readl(qts, sc + 0x18), ==, 0);
+
+    /* VIDEO/DMA fabric domain bits follow the same formula. */
+    qtest_writel(qts, sc + 0x10, 0x7f);
+    g_assert_true(qtest_readl(qts, sc + 0x18) & 0x7cu);
+    qtest_writel(qts, sc + 0x1c, 0x7f);
+    qtest_writel(qts, sc + 0x08, 0x7f);
+    g_assert_cmphex(qtest_readl(qts, sc + 0x14), ==, 0x7f);
+    g_assert_cmphex(qtest_readl(qts, sc + 0x18), ==, 0);
+
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -2953,6 +3018,7 @@ int main(int argc, char **argv)
     qtest_add_func("autovsoc-v1/gic-topology", test_gic_topology);
     qtest_add_func("autovsoc-v1/mailbox", test_mailbox);
     qtest_add_func("autovsoc-v1/reset-domains", test_reset_domains);
+    qtest_add_func("autovsoc-v1/power-sequence", test_power_sequence);
     qtest_add_func("autovsoc-v1/dma", test_dma);
     qtest_add_func("autovsoc-v1/can", test_can);
     qtest_add_func("autovsoc-v1/eth", test_eth);
