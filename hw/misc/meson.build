@@ -18,6 +18,7 @@ system_ss.add(when: 'CONFIG_AUTOVSOC_V1_REF', if_true: files(
   'autovsoc-hsm.c',
   'autovsoc-bootctrl.c',
   'autovsoc-dma-fabric.c',
+  'autovsoc-rport.c',
 ))
 system_ss.add(when: 'CONFIG_PVPANIC_COMMON', if_true: files('pvpanic.c'))
 

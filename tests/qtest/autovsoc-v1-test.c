@@ -7,6 +7,7 @@
 #include "qemu/osdep.h"
 #include <ctype.h>
 #include <math.h>
+#include <unistd.h>
 #include "qemu/bswap.h"
 #include "libqtest.h"
 #include "qobject/qdict.h"
@@ -1971,6 +1972,78 @@ static void test_cpu_probe(void)
     qtest_quit(qts);
 }
 
+static const char *sc_cosim_bin(void)
+{
+    const char *bin = g_getenv("AUTOVSOC_SC_BIN");
+
+    if (!bin || !*bin) {
+        bin = "/home/duoq/autovsoc-cosim-build/autovsoc-cosim";
+    }
+    return g_file_test(bin, G_FILE_TEST_IS_EXECUTABLE) ? bin : NULL;
+}
+
+static bool spawn_sc_cosim(const char *bin, const char *sock)
+{
+    char *argv[3];
+    GError *err = NULL;
+
+    argv[0] = (char *)bin;
+    argv[1] = (char *)sock;
+    argv[2] = NULL;
+    if (!g_spawn_async(NULL, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL,
+                       &err)) {
+        g_printerr("spawn %s failed: %s\n", bin, err->message);
+        g_error_free(err);
+        return false;
+    }
+    return true;
+}
+
+static void test_secure_systemc_smoke(void)
+{
+    const char *bin = sc_cosim_bin();
+    char sock[128];
+    char *args;
+    QTestState *qts;
+    uint64_t x;
+    uint32_t expect;
+
+    if (!bin) {
+        g_test_skip("SystemC co-sim binary not built");
+        return;
+    }
+    g_snprintf(sock, sizeof sock, "/tmp/autovsoc-rport-%d.sock",
+               (int)getpid());
+    g_unlink(sock);
+
+    args = g_strdup_printf("-machine autovsoc-v1-ref,"
+                           "secure-backend=systemc,rport-socket=%s "
+                           "-serial none", sock);
+    qts = qtest_init(args);
+    g_free(args);
+    g_assert_true(g_file_test(sock, G_FILE_TEST_EXISTS));
+    g_assert_true(spawn_sc_cosim(bin, sock));
+
+    /* TRNG is served by the SystemC TLM module over remote-port. */
+    qtest_writel(qts, 0x24200008, 1);
+    g_assert_cmphex(qtest_readl(qts, 0x24200004), ==, 3);
+    g_assert_cmphex(qtest_readl(qts, 0x24200008), ==, 1);
+    x = 0x9e3779b97f4a7c15ULL;
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    expect = (uint32_t)((x * 0x2545F4914F6CDD1DULL) >> 32);
+    g_assert_cmphex(qtest_readl(qts, 0x24200000), ==, expect);
+
+    /* HSM and secdebug proxy windows reach the SystemC side too. */
+    g_assert_cmphex(qtest_readl(qts, 0x24000000), ==, 0x00010000);
+    g_assert_cmphex(qtest_readl(qts, 0x24000004) & 0x1f, ==, 0x1f);
+    g_assert_cmphex(qtest_readl(qts, 0x24300000), ==, 0);
+
+    qtest_quit(qts);
+    g_unlink(sock);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -2006,6 +2079,8 @@ int main(int argc, char **argv)
     qtest_add_func("autovsoc-v1/m85-irq", test_m85_irq);
     qtest_add_func("autovsoc-v1/smmu-pcie", test_smmu_pcie);
     qtest_add_func("autovsoc-v1/dma-fabric", test_dma_fabric);
+    qtest_add_func("autovsoc-v1/secure-systemc-smoke",
+                   test_secure_systemc_smoke);
     /* firewall check lives in cpu-probe (APP probe reads denied sec SRAM) */
 
     return g_test_run();
