@@ -2239,6 +2239,12 @@ static void test_secure_systemc_full(void)
     qtest_writel(qts, hsm + 0x10, 2);
     g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 2);
 
+    /* System reset also resets SystemC modules through proxy reset hooks. */
+    qtest_writel(qts, 0x24200008, 1);
+    qtest_system_reset(qts);
+    g_assert_cmphex(qtest_readl(qts, 0x24200008), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 0);
+
     qtest_quit(qts);
     g_unlink(sock);
 }
