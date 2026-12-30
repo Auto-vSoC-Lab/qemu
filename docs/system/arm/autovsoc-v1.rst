@@ -1,7 +1,7 @@
-Auto-vSoC v1 Reference Machine (``autovsoc-v1-ref``)
-====================================================
+Auto-vSoC v1 Machine (``autovsoc-v1``)
+======================================
 
-``autovsoc-v1-ref`` is a heterogeneous functional machine modelling the
+``autovsoc-v1`` is a heterogeneous functional machine modelling the
 Auto-vSoC v1 platform from ``AutovSoC_v1_QEMU_SystemC_Simulation_Spec_v0.5``:
 two Cortex-A720AE, two Cortex-R52 and two independent Cortex-M85 processors
 (SCP and Secure Island Security Processor). The NPU is not modelled.
@@ -55,7 +55,7 @@ Memory map
    * - Region
      - Base
      - Size
-   * - Boot ROM (RAM-backed)
+   * - Boot ROM (read-only ROM)
      - ``0x0000_0000``
      - 512 KiB
    * - Application SRAM
@@ -70,7 +70,7 @@ Memory map
    * - Secure-Island SRAM
      - ``0x0400_0000``
      - 1 MiB
-   * - Secure Boot ROM (RAM-backed)
+   * - Secure Boot ROM (read-only ROM)
      - ``0x0420_0000``
      - 512 KiB
    * - System controller (sysctrl 4K, bootctrl @0x8000)
@@ -136,16 +136,21 @@ Interrupt map
 
 * AP GICv3 (first-cpu-index 0, num-irq 96): SPI 0 UART0, 1 CAN-FD, 2 Ethernet,
   3 I2C, 4 SPI, 5 GPIO, 6 DMA, 7 timer, 8 watchdog, 9 CSI, 10 ISP, 11 LDC,
-  12 DPU, 13 mailbox, 14 HSM status, 15 security alert, 16-19 SMMUv3
-  (evtq, priq, cmd_sync, gerror), 20 DMA fabric denied-access fault.
+  12 DPU, 13 mailbox, 15 security alert, 16-19 SMMUv3
+  (evtq, priq, cmd_sync, gerror), 20 DMA fabric denied-access fault,
+  21-24 GPEX PCIe INTA..INTD.
 * Safety GICv3 (first-cpu-index 2, num-irq 96): SPI 0 mailbox, 1 timer,
-  2 watchdog, 3 security alert, 4 HSM status.
+  2 watchdog, 3 security alert (SPI 4 unused).
 * SCP M85 NVIC: 0 UART1, 1 mailbox, 2 timer, 3 watchdog, 4 security alert,
-  5 boot result, 6 HSM status.
+  5 boot result (NVIC 6 unused).
 * SEC M85 NVIC: 0 HSM done, 1 HSM error, 2 security alert, 3 TRNG,
   4 secure debug, 5 timer, 6 mailbox, 7 boot control.
-* HSM alert is fanned out with ``split-irq`` to AP/Safety/SCP/SEC; boot
-  controller failure IRQ is fanned out to SCP and SEC.
+* There is no separate HSM status IRQ; HSM status is polled via the HSM MMIO
+  registers and the alert line is fanned out. HSM alert is fanned out with
+  ``split-irq`` to AP/Safety/SCP/SEC; boot controller failure IRQ is fanned
+  out to SCP and SEC.
+* GPEX legacy PCIe INTx INTA..INTD are wired to AP GICv3 SPI 21..24
+  (INTID 53..56); PCIe MSI/ITS is not modeled.
 
 Reset domains
 -------------
@@ -153,8 +158,9 @@ Reset domains
 ``autovsoc-v1-sysctrl`` (``0x1000_0000``) exposes ``DOMAIN_RESET`` W1S bits:
 APP (0), SAFETY (1), SCP (2), SEC (3), SEC_ENGINE (4), SYSTEM (5).
 ``SCP_RESET`` does not reset the Secure Island; ``SECURE_RESET`` clears HSM
-volatile state and keys but preserves OTP fuses, lifecycle state and the
-rollback counter; ``SEC_ENGINE`` resets only the HSM engine.
+volatile state/keys and bootctrl volatile configuration/result but preserves
+OTP fuses, lifecycle state and the rollback counter; ``SEC_ENGINE`` resets only
+the HSM engine.
 
 ``autovsoc-v1-sysctrl`` also exposes a functional power/clock model:
 ``CLOCK_ENABLE``/``CLOCK_STATUS`` (``0x08``/``0x0C``), ``POWER_ENABLE``
@@ -183,10 +189,12 @@ Devices
   (identity and radial bilinear correction) are SystemC TLM modules served by
   the same ``autovsoc-cosim`` process.
 * PCIe/SMMU: GPEX PCIe host bridge (ECAM/MMIO/PIO) with an ``iommu-testdev``
-  endpoint and the official ``arm-smmuv3`` (stage nested). The same SMMUv3
-  instance exposes platform AddressSpaces for internal masters with fixed
-  StreamIDs: PL080=0, CSI=1, ISP=2, LDC=3, DPU=4 (``platform_masters=true``
-  QOM property; PCIe endpoint SID remains its BDF 8).
+  endpoint and the official ``arm-smmuv3`` (stage nested). GPEX legacy INTx
+  outputs INTA..INTD are connected to AP GICv3 SPI 21..24 (INTID 53..56);
+  PCIe MSI/ITS is not modeled. The same SMMUv3 instance exposes platform
+  AddressSpaces for internal masters with fixed StreamIDs: PL080=0, CSI=1,
+  ISP=2, LDC=3, DPU=4 (``platform_masters=true`` QOM property; PCIe endpoint
+  SID remains its BDF 0x0008).
 * DMA fabric (``autovsoc-dma-fabric``): per-master AddressSpace relay and
   config/fault register window at ``0x2085_0000`` for PL080/CSI/ISP/LDC/DPU.
   Each master's relay forwards through its SMMUv3 platform AddressSpace
@@ -199,9 +207,9 @@ Usage
 
 .. code-block:: bash
 
-   qemu-system-aarch64 -M autovsoc-v1-ref -nographic
-   qemu-system-aarch64 -M autovsoc-v1-ref -S -s -display none   # GDB stub
-   qemu-system-aarch64 -M autovsoc-v1-ref,power-model=strict -nographic
+   qemu-system-aarch64 -M autovsoc-v1 -nographic
+   qemu-system-aarch64 -M autovsoc-v1 -S -s -display none   # GDB stub
+   qemu-system-aarch64 -M autovsoc-v1,power-model=strict -nographic
 
 SystemC TLM bridge (mandatory for secure and ISP/LDC windows):
 
@@ -212,7 +220,7 @@ SystemC TLM bridge (mandatory for secure and ISP/LDC windows):
    # listens on the unix socket (created at machine realize; default
    # /tmp/autovsoc-rport-<qemu-pid>.sock) and waits for the SystemC client on
    # the first access to a SystemC-backed window.
-   qemu-system-aarch64 -M autovsoc-v1-ref \
+   qemu-system-aarch64 -M autovsoc-v1 \
        -machine rport-socket=/tmp/autovsoc-rport.sock \
        -nographic &
    /path/to/autovsoc-cosim /tmp/autovsoc-rport.sock
@@ -241,12 +249,17 @@ TRNG, secdebug, bootctrl, ISP, LDC.
   caps/ATS). SystemC ISP/LDC DMA is routed through the DMA fabric via master
   ids 2/3; reset domains propagate reset notifications to connected SystemC
   modules (notifications before the first client connection are not queued).
+* Boot ROM and Secure Boot ROM are read-only ``MemoryRegion`` ROMs: host
+  images are preloaded (for example with ``-device loader,file=...,addr=...,
+  force-raw=on``), guest writes are rejected. The default Secure Boot ROM
+  contains a small Thumb self-loop reset image written by the host model.
 * No NPU (deferred from v1).
 * No TCM model for Cortex-M85; ``0x0410_0000`` window unmapped.
 * SMMUv3 covers PCIe DMA masters through GPEX and platform DMA masters via
-  fixed platform StreamIDs (POC, stage-1 translation/fault verified in
-  ``platform-smmu``; ATS/PRI remain PCI-only). The DMA fabric abstraction
-  remains the default policy layer in front of SMMUv3.
+  fixed platform StreamIDs (POC; stage-1/S2/nested translation and fault
+  verified in ``platform-smmu``; platform MAP notifiers unsupported and
+  ATS/PRI remain PCI-only). The DMA fabric abstraction remains the default
+  policy layer in front of SMMUv3.
 * HSM crypto is implemented in SystemC using OpenSSL (including ECDSA P-256);
   OTP and all other non-SystemC devices remain QEMU-native.
 * No cycle-accurate timing, bandwidth, power, physical PHY or security

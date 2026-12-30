@@ -1,5 +1,5 @@
 /*
- * QTest for the Auto-vSoC v1 reference machine
+ * QTest for the Auto-vSoC v1 SoC machine
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -18,7 +18,7 @@
 #include "libqos/qos-iommu-testdev.h"
 #include "hw/misc/iommu-testdev.h"
 
-#define AUTOVSOC_MACHINE_ARGS "-machine autovsoc-v1-ref -serial none"
+#define AUTOVSOC_MACHINE_ARGS "-machine autovsoc-v1 -serial none"
 
 static QTestState *qtest_init_sc(const char *tag, char *sock, size_t sock_len);
 
@@ -188,7 +188,6 @@ static void test_memory_map(void)
         { AUTOVSOC_SAFETY_SRAM_BASE, AUTOVSOC_SAFETY_SRAM_SIZE, 0x55667788 },
         { AUTOVSOC_SCP_SRAM_BASE, AUTOVSOC_SCP_SRAM_SIZE, 0x99aabbcc },
         /* sec_sram is hidden from the APP view by the firewall */
-        { AUTOVSOC_SEC_BOOT_ROM_BASE, AUTOVSOC_SEC_BOOT_ROM_SIZE, 0x0badf00d },
         { AUTOVSOC_DRAM_BASE, AUTOVSOC_DRAM_SIZE, 0xdeadbeef },
     };
     unsigned int i;
@@ -210,6 +209,10 @@ static void test_memory_map(void)
         g_assert_cmphex(qtest_readl(qts, first), ==, value);
         g_assert_cmphex(qtest_readl(qts, last), ==, value ^ 0xffffffffu);
     }
+
+    /* Secure Boot ROM is read-only: guest writes are rejected. */
+    qtest_writel(qts, AUTOVSOC_SEC_BOOT_ROM_BASE + 0x100, 0x0badf00d);
+    g_assert_cmphex(qtest_readl(qts, AUTOVSOC_SEC_BOOT_ROM_BASE + 0x100), ==, 0);
 
     /* APP reset alias at 0x0 maps the first 512 KiB of app_sram. */
     qtest_writel(qts, AUTOVSOC_APP_SRAM_BASE + 0x200, 0xa5a5f00d);
@@ -255,7 +258,7 @@ static void test_uart_console(void)
     g_test_skip("serial socket test not supported on Windows");
 #else
     int sock_fd = -1;
-    QTestState *qts = qtest_init_with_serial("-machine autovsoc-v1-ref",
+    QTestState *qts = qtest_init_with_serial("-machine autovsoc-v1",
                                              &sock_fd);
     const char msg[] = "AUTOVSOC\n";
     char buf[sizeof(msg) - 1];
@@ -1136,6 +1139,7 @@ static void test_reset_domains_secure(void)
     const uintptr_t hsm = 0x24000000;
     const uintptr_t otp = 0x24100000;
     const uintptr_t secdebug = 0x24300000;
+    const uintptr_t bootctrl = 0x10008000;
     const uintptr_t uart1 = 0x20010000;
     uint8_t key[32];
 
@@ -1149,10 +1153,16 @@ static void test_reset_domains_secure(void)
     qtest_writel(qts, otp + 0x00, 0x2);
     qtest_writel(qts, otp + 0x08, 1);
     qtest_writel(qts, uart1 + PL011_IBRD, 0x1234);
+    qtest_writel(qts, bootctrl + 0x00, 0x80020000);
+    qtest_writel(qts, bootctrl + 0x04, 16);
+    qtest_writel(qts, bootctrl + 0x18, 7);
 
-    /* SCP reset: UART1 resets; HSM key, lifecycle, OTP persist */
+    /* SCP reset: UART1 resets; HSM key, lifecycle, OTP, bootctrl persist */
     qtest_writel(qts, 0x10000000, 4);
     g_assert_cmphex(qtest_readl(qts, uart1 + PL011_IBRD), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, bootctrl + 0x00), ==, 0x80020000);
+    g_assert_cmphex(qtest_readl(qts, bootctrl + 0x04), ==, 16);
+    g_assert_cmphex(qtest_readl(qts, bootctrl + 0x18), ==, 7);
     mem_write_bytes(qts, 0x80020000, (const uint8_t *)"A", 1);
     qtest_writel(qts, hsm + 0x14, 0x80020000);
     qtest_writel(qts, hsm + 0x18, 0x80020100);
@@ -1164,10 +1174,14 @@ static void test_reset_domains_secure(void)
     qtest_writel(qts, otp + 0x04, 3);
     g_assert_cmphex(qtest_readl(qts, otp + 0x00), ==, 2);
 
-    /* SECURE_RESET: HSM volatile state cleared; UART1, lifecycle, OTP persist */
+    /* SECURE_RESET: HSM volatile state and bootctrl config cleared;
+       UART1, lifecycle, OTP persist */
     qtest_writel(qts, uart1 + PL011_IBRD, 0x2222);
     qtest_writel(qts, 0x10000000, 8);
     g_assert_cmphex(qtest_readl(qts, uart1 + PL011_IBRD), ==, 0x2222);
+    g_assert_cmphex(qtest_readl(qts, bootctrl + 0x00), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, bootctrl + 0x04), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, bootctrl + 0x18), ==, 0);
     qtest_writel(qts, hsm + 0x20, 0);
     qtest_writel(qts, hsm + 0x10, 2);
     g_assert_cmphex(qtest_readl(qts, hsm + 0x28), ==, 2);
@@ -1710,9 +1724,34 @@ static void write_thumb_irq_probe(QTestState *qts,
     }
 }
 
+static char *write_temp_blob(const void *data, size_t len)
+{
+    g_autofree char *path = NULL;
+    g_autoptr(GError) err = NULL;
+    int fd = g_file_open_tmp("autovsoc-secrom-XXXXXX", &path, &err);
+
+    g_assert_no_error(err);
+    g_assert_cmpint(fd, >=, 0);
+    g_assert_cmpint(write(fd, data, len), ==, (ssize_t)len);
+    close(fd);
+    return g_steal_pointer(&path);
+}
+
+static QTestState *qtest_init_tcg_sec_rom(const void *blob, size_t len)
+{
+    g_autofree char *path = write_temp_blob(blob, len);
+    g_autofree char *args = g_strdup_printf(
+        AUTOVSOC_MACHINE_ARGS " -accel tcg -S"
+        " -device loader,file=%s,addr=0x%x,force-raw=on",
+        path, AUTOVSOC_SEC_BOOT_ROM_BASE);
+    QTestState *qts = qtest_init(args);
+
+    g_unlink(path);
+    return qts;
+}
+
 static void test_m85_irq(void)
 {
-    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS " -accel tcg -S");
     /* base, code at +0x80/+0xA0, literals at +0xB0 */
     static const uint32_t scp_words[13] = {
         0x03000000,
@@ -1724,25 +1763,33 @@ static void test_m85_irq(void)
         0x2140480b, 0xE7FE6001, 0, 0, 0, 0, 0, 0,
         0x68014804, 0x60013101, 0x21404803, 0x47706001,
     };
+    uint8_t sec_rom[0x100] = { 0 };
+    QTestState *qts;
     unsigned int i;
 
+    /*
+     * SEC Boot ROM is read-only; host-preload its vector table and handler.
+     * The SEC counter lives in writable DRAM (visible from the APP view).
+     */
+    for (i = 0; i < 12; i++) {
+        stl_le_p(sec_rom + 0x80 + i * 4, sec_words[i + 1]);
+    }
+    stl_le_p(sec_rom + 0x00, 0x04001000);
+    stl_le_p(sec_rom + 0x04, AUTOVSOC_SEC_BOOT_ROM_BASE + 0x81);
+    stl_le_p(sec_rom + 0x58, AUTOVSOC_SEC_BOOT_ROM_BASE + 0xa1);
+    stl_le_p(sec_rom + 0xb0, 0xe000e100);
+    stl_le_p(sec_rom + 0xb4, 0x80030000);
+    stl_le_p(sec_rom + 0xb8, 0xe000e280);
+    qts = qtest_init_tcg_sec_rom(sec_rom, sizeof(sec_rom));
+
     write_thumb_irq_probe(qts, scp_words);
-    write_thumb_irq_probe(qts, sec_words);
-    /* literals */
+    /* SCP literals and vectors (writable SCP SRAM) */
     qtest_writel(qts, 0x030000b0, 0xe000e100);
     qtest_writel(qts, 0x030000b4, 0x03000200);
     qtest_writel(qts, 0x030000b8, 0xe000e280);
-    qtest_writel(qts, 0x042000b0, 0xe000e100);
-    /* SEC counter is in sec_boot_rom (sec_sram is hidden from APP view) */
-    qtest_writel(qts, 0x042000b4, 0x04200200);
-    qtest_writel(qts, 0x042000b8, 0xe000e280);
-    /* vectors: SCP IRQ1, SEC IRQ6 */
     qtest_writel(qts, 0x03000000, 0x03001000);
     qtest_writel(qts, 0x03000004, 0x03000081);
     qtest_writel(qts, 0x03000044, 0x030000a1);
-    qtest_writel(qts, 0x04200000, 0x04001000);
-    qtest_writel(qts, 0x04200004, 0x04200081);
-    qtest_writel(qts, 0x04200058, 0x042000a1);
 
     qtest_system_reset(qts);
     qtest_qmp_assert_success(qts, "{'execute': 'cont'}");
@@ -1752,14 +1799,14 @@ static void test_m85_irq(void)
     qtest_writel(qts, 0x10010020, 0x0c);
     for (i = 0; i < 5000; i++) {
         if (qtest_readl(qts, 0x03000200) >= 1 &&
-            qtest_readl(qts, 0x04200200) >= 1) {
+            qtest_readl(qts, 0x80030000) >= 1) {
             break;
         }
         g_usleep(1000);
     }
     qtest_writel(qts, 0x10010004, 0x0c);
     g_assert_cmpint(qtest_readl(qts, 0x03000200), >=, 1);
-    g_assert_cmpint(qtest_readl(qts, 0x04200200), >=, 1);
+    g_assert_cmpint(qtest_readl(qts, 0x80030000), >=, 1);
 
     qtest_quit(qts);
 }
@@ -2171,7 +2218,6 @@ static void write_m85_probe(QTestState *qts, uint32_t base, uint32_t sp,
 
 static void test_cpu_probe(void)
 {
-    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS " -accel tcg -S");
     static const uint32_t a720ae_probe[] = {
         0xd2a02000, /* movz x0, #0x100, lsl #16 */
         0xf2802000, /* movk x0, #0x100 */
@@ -2205,7 +2251,19 @@ static void test_cpu_probe(void)
         0xe7c01002, /* strb r1, [r0, r2] */
         0xeafffffe, /* b . */
     };
+    uint8_t sec_rom[0x4c] = { 0 };
     unsigned int i;
+    QTestState *qts;
+
+    /* SEC probe vector/code are host-preloaded into read-only SEC Boot ROM. */
+    stl_le_p(sec_rom + 0x00, 0x04001000);
+    stl_le_p(sec_rom + 0x04, AUTOVSOC_SEC_BOOT_ROM_BASE + 0x41);
+    stl_le_p(sec_rom + 0x40,
+             (uint32_t)(0x2000 | (2 << 8) | 0x86) |
+             ((uint32_t)0x4801 << 16));
+    stl_le_p(sec_rom + 0x44, 0x7002 | ((uint32_t)0xe7fe << 16));
+    stl_le_p(sec_rom + 0x48, AUTOVSOC_DRAM_BASE + 0x100);
+    qts = qtest_init_tcg_sec_rom(sec_rom, sizeof(sec_rom));
 
     for (i = 0; i < ARRAY_SIZE(a720ae_probe); i++) {
         qtest_writel(qts, AUTOVSOC_APP_SRAM_BASE + i * 4, a720ae_probe[i]);
@@ -2214,7 +2272,6 @@ static void test_cpu_probe(void)
         qtest_writel(qts, AUTOVSOC_SAFETY_SRAM_BASE + i * 4, r52_probe[i]);
     }
     write_m85_probe(qts, AUTOVSOC_SCP_SRAM_BASE, 0x03001000, 0x85);
-    write_m85_probe(qts, AUTOVSOC_SEC_BOOT_ROM_BASE, 0x04001000, 0x86);
 
     /* VM starts paused (-S): load fresh vectors, then run. */
     qtest_system_reset(qts);
@@ -2225,7 +2282,7 @@ static void test_cpu_probe(void)
     wait_for_byte(qts, AUTOVSOC_SAFETY_SRAM_BASE + 0x102, 0x52);
     wait_for_byte(qts, AUTOVSOC_SAFETY_SRAM_BASE + 0x103, 0x53);
     wait_for_byte(qts, AUTOVSOC_SCP_SRAM_BASE + 0x100, 0x85);
-    wait_for_byte(qts, AUTOVSOC_SEC_BOOT_ROM_BASE + 0x100, 0x86);
+    wait_for_byte(qts, AUTOVSOC_DRAM_BASE + 0x100, 0x86);
 
     /*
      * Firewall: SEC sram[0x200] holds 0x5a5a5a5a (preloaded); the APP
@@ -2278,7 +2335,7 @@ static QTestState *qtest_init_sc(const char *tag, char *sock, size_t sock_len)
                (int)getpid(), tag);
     g_unlink(sock);
 
-    args = g_strdup_printf("-machine autovsoc-v1-ref,"
+    args = g_strdup_printf("-machine autovsoc-v1,"
                            "rport-socket=%s -serial none", sock);
     qts = qtest_init(args);
     g_free(args);
@@ -2997,7 +3054,7 @@ static void test_all_systemc(void)
 
 static void test_power_sequence(void)
 {
-    QTestState *qts = qtest_init("-machine autovsoc-v1-ref,"
+    QTestState *qts = qtest_init("-machine autovsoc-v1,"
                                  "power-model=strict -serial none");
     const uintptr_t sc = 0x10000000;
     const uintptr_t uart0 = 0x20000000;

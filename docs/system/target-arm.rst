@@ -76,7 +76,7 @@ Board-specific documentation
    arm/mps2
    arm/musca
    arm/realview
-   arm/autovsoc-v1-ref
+   arm/autovsoc-v1
    arm/sail-r52-ref
    arm/sbsa
    arm/versatile

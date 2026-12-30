@@ -134,6 +134,7 @@ static void autovsoc_v1_soc_reset_domain(AutoVSocV1State *s,
         autovsoc_rport_ctrl(&s->rport, AUTOVSOC_RPORT_DEV_HSM);
         autovsoc_rport_ctrl(&s->rport, AUTOVSOC_RPORT_DEV_TRNG);
         autovsoc_rport_ctrl(&s->rport, AUTOVSOC_RPORT_DEV_SECDEBUG);
+        autovsoc_rport_ctrl(&s->rport, AUTOVSOC_RPORT_DEV_BOOTCTRL);
         if (s->sec_timer) {
             device_cold_reset(s->sec_timer);
         }
@@ -205,17 +206,17 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
         return;
     }
 
-    memory_region_init_ram(&s->boot_rom, OBJECT(s), "autovsoc-v1.boot-rom",
+    memory_region_init_rom(&s->boot_rom, OBJECT(s), "autovsoc-v1.boot-rom",
                            AUTOVSOC_V1_BOOT_ROM_SIZE, &error_fatal);
     memory_region_add_subregion(sysmem, AUTOVSOC_V1_BOOT_ROM_BASE,
                                 &s->boot_rom);
-    memory_region_init_ram(&s->sec_boot_rom, OBJECT(s),
+    memory_region_init_rom(&s->sec_boot_rom, OBJECT(s),
                            "autovsoc-v1.sec-boot-rom",
                            AUTOVSOC_V1_SEC_BOOT_ROM_SIZE, &error_fatal);
     memory_region_add_subregion(sysmem, AUTOVSOC_V1_SEC_BOOT_ROM_BASE,
                                 &s->sec_boot_rom);
     {
-        /* Default secure reset image: Thumb self-loop; tests overwrite. */
+        /* Default secure reset image: Thumb self-loop; host tests may preload. */
         uint8_t *p = memory_region_get_ram_ptr(&s->sec_boot_rom);
 
         stl_le_p(p + 0x00, (uint32_t)(AUTOVSOC_V1_SEC_SRAM_BASE + 0x1000));
@@ -663,6 +664,13 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
                                     mmio_alias);
         sysbus_mmio_map(SYS_BUS_DEVICE(gpex), 2,
                         AUTOVSOC_V1_GPEX_PIO_BASE);
+        for (irq = 0; irq < PCI_NUM_PINS; irq++) {
+            unsigned int spi = AUTOVSOC_V1_AP_SPI_PCIE_INTX + irq;
+
+            sysbus_connect_irq(SYS_BUS_DEVICE(gpex), irq,
+                               autovsoc_dsu120ae_spi_irq(&s->dsu, spi));
+            gpex_set_irq_num(GPEX_HOST(gpex), irq, spi);
+        }
 
         pci = PCI_HOST_BRIDGE(gpex);
 

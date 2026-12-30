@@ -83,10 +83,10 @@
 #define AUTOVSOC_V1_AP_SPI_LDC         11
 #define AUTOVSOC_V1_AP_SPI_DPU         12
 #define AUTOVSOC_V1_AP_SPI_MBOX        13
-#define AUTOVSOC_V1_AP_SPI_HSM_STATUS  14
 #define AUTOVSOC_V1_AP_SPI_SEC_ALERT   15
 #define AUTOVSOC_V1_AP_SPI_SMMU        16 /* 16..19: evtq, priq, cmd_sync, gerror */
 #define AUTOVSOC_V1_AP_SPI_FABRIC_ERR  20 /* DMA fabric denied-access fault */
+#define AUTOVSOC_V1_AP_SPI_PCIE_INTX   21 /* 21..24: GPEX INTA..INTD */
 
 #define AUTOVSOC_V1_SMMU_BASE          0x12000000ULL
 #define AUTOVSOC_V1_SMMU_SIZE          0x00020000ULL
@@ -102,7 +102,6 @@
 #define AUTOVSOC_V1_SAFETY_SPI_TIMER       1
 #define AUTOVSOC_V1_SAFETY_SPI_WDT         2
 #define AUTOVSOC_V1_SAFETY_SPI_SEC_ALERT   3
-#define AUTOVSOC_V1_SAFETY_SPI_HSM_STATUS  4
 
 /* SCP M85 NVIC IRQ numbers */
 #define AUTOVSOC_V1_NVIC_SCP_UART1        0
@@ -111,7 +110,6 @@
 #define AUTOVSOC_V1_NVIC_SCP_WDT          3
 #define AUTOVSOC_V1_NVIC_SCP_SEC_ALERT    4
 #define AUTOVSOC_V1_NVIC_SCP_BOOT_RESULT  5
-#define AUTOVSOC_V1_NVIC_SCP_HSM_STATUS   6
 
 /* Secure-Island M85 NVIC IRQ numbers */
 #define AUTOVSOC_V1_NVIC_SEC_HSM_DONE     0
