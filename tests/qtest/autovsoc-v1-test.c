@@ -361,11 +361,17 @@ static void test_reset_domains(void)
                     ==, 0x1234);
     g_assert_cmphex(qtest_readl(qts, uart1 + PL011_IBRD), ==, 0x5678);
 
-    /* APP reset resets UART0 only */
+    qtest_writel(qts, 0x20500400, 0xff); /* GPIODIR */
+    qtest_writel(qts, 0x205003fc, 0x5a); /* GPIODATA */
+    g_assert_cmphex(qtest_readl(qts, 0x205003fc) & 0xff, ==, 0x5a);
+
+    /* APP reset resets UART0 and APP peripherals only */
     qtest_writel(qts, sysctrl + 0x00, 1);
     g_assert_cmphex(qtest_readl(qts, AUTOVSOC_UART0_BASE + PL011_IBRD),
                     ==, 0);
     g_assert_cmphex(qtest_readl(qts, uart1 + PL011_IBRD), ==, 0x5678);
+    g_assert_cmphex(qtest_readl(qts, 0x20500400) & 0xff, ==, 0);
+    g_assert_cmphex(qtest_readl(qts, 0x205003fc) & 0xff, ==, 0);
     g_assert_cmphex(qtest_readl(qts, sysctrl + 0x04), ==, 1);
 
     /* SCP reset resets UART1 only */
@@ -1627,6 +1633,70 @@ static void test_system_integration(void)
     qtest_quit(qts);
 }
 
+static void write_thumb_irq_probe(QTestState *qts,
+                                  const uint32_t words[13])
+{
+    unsigned int i;
+
+    for (i = 0; i < 12; i++) {
+        qtest_writel(qts, words[0] + 0x80 + i * 4, words[i + 1]);
+    }
+}
+
+static void test_m85_irq(void)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS " -accel tcg -S");
+    /* base, code at +0x80/+0xA0, literals at +0xB0 */
+    static const uint32_t scp_words[13] = {
+        0x03000000,
+        0x2102480b, 0xE7FE6001, 0, 0, 0, 0, 0, 0,
+        0x68014804, 0x60013101, 0x21024803, 0x47706001,
+    };
+    static const uint32_t sec_words[13] = {
+        0x04200000,
+        0x2140480b, 0xE7FE6001, 0, 0, 0, 0, 0, 0,
+        0x68014804, 0x60013101, 0x21404803, 0x47706001,
+    };
+    unsigned int i;
+
+    write_thumb_irq_probe(qts, scp_words);
+    write_thumb_irq_probe(qts, sec_words);
+    /* literals */
+    qtest_writel(qts, 0x030000b0, 0xe000e100);
+    qtest_writel(qts, 0x030000b4, 0x03000200);
+    qtest_writel(qts, 0x030000b8, 0xe000e280);
+    qtest_writel(qts, 0x042000b0, 0xe000e100);
+    /* SEC counter is in sec_boot_rom (sec_sram is hidden from APP view) */
+    qtest_writel(qts, 0x042000b4, 0x04200200);
+    qtest_writel(qts, 0x042000b8, 0xe000e280);
+    /* vectors: SCP IRQ1, SEC IRQ6 */
+    qtest_writel(qts, 0x03000000, 0x03001000);
+    qtest_writel(qts, 0x03000004, 0x03000081);
+    qtest_writel(qts, 0x03000044, 0x030000a1);
+    qtest_writel(qts, 0x04200000, 0x04001000);
+    qtest_writel(qts, 0x04200004, 0x04200081);
+    qtest_writel(qts, 0x04200058, 0x042000a1);
+
+    qtest_system_reset(qts);
+    qtest_qmp_assert_success(qts, "{'execute': 'cont'}");
+    g_usleep(100000);
+
+    /* Ring SCP (bit2) and SEC (bit3) mailbox doorbells */
+    qtest_writel(qts, 0x10010020, 0x0c);
+    for (i = 0; i < 5000; i++) {
+        if (qtest_readl(qts, 0x03000200) >= 1 &&
+            qtest_readl(qts, 0x04200200) >= 1) {
+            break;
+        }
+        g_usleep(1000);
+    }
+    qtest_writel(qts, 0x10010004, 0x0c);
+    g_assert_cmpint(qtest_readl(qts, 0x03000200), >=, 1);
+    g_assert_cmpint(qtest_readl(qts, 0x04200200), >=, 1);
+
+    qtest_quit(qts);
+}
+
 static void wait_for_byte(QTestState *qts, uint64_t addr, uint8_t expected)
 {
     unsigned int i;
@@ -1752,6 +1822,7 @@ int main(int argc, char **argv)
     qtest_add_func("autovsoc-v1/dpu", test_dpu);
     qtest_add_func("autovsoc-v1/video-pipeline", test_video_pipeline);
     qtest_add_func("autovsoc-v1/system-integration", test_system_integration);
+    qtest_add_func("autovsoc-v1/m85-irq", test_m85_irq);
     /* firewall check lives in cpu-probe (APP probe reads denied sec SRAM) */
 
     return g_test_run();

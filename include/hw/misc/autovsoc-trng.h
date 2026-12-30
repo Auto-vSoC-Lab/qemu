@@ -8,6 +8,7 @@
 #define HW_MISC_AUTOVSOC_TRNG_H
 
 #include "hw/core/sysbus.h"
+#include "hw/core/irq.h"
 #include "qom/object.h"
 
 #define TYPE_AUTOVSOC_TRNG "autovsoc-trng"
@@ -17,6 +18,7 @@ struct AutoVSocTrngState {
     SysBusDevice parent_obj;
 
     MemoryRegion iomem;
+    qemu_irq irq;
     uint64_t seed;
     bool deterministic;
     uint64_t state;

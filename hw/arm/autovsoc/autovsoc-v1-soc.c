@@ -85,17 +85,54 @@ static void autovsoc_v1_soc_reset_domain(AutoVSocV1State *s,
         if (s->dma) {
             device_cold_reset(s->dma);
         }
+        if (s->canfd) {
+            device_cold_reset(s->canfd);
+        }
+        if (s->eth) {
+            device_cold_reset(s->eth);
+        }
+        if (s->i2c0) {
+            device_cold_reset(s->i2c0);
+        }
+        if (s->spi0) {
+            device_cold_reset(s->spi0);
+        }
+        if (s->gpio0) {
+            device_cold_reset(s->gpio0);
+        }
+        if (s->timer0) {
+            device_cold_reset(s->timer0);
+        }
+        if (s->wdt0) {
+            device_cold_reset(s->wdt0);
+        }
+        device_cold_reset(DEVICE(&s->csi));
+        device_cold_reset(DEVICE(&s->isp));
+        device_cold_reset(DEVICE(&s->ldc));
+        device_cold_reset(DEVICE(&s->dpu));
         break;
     case AUTOVSOC_RESET_SAFETY:
         for (i = 0; i < AUTOVSOC_V1_NUM_R52_CPUS; i++) {
             cpu_reset(CPU(autovsoc_safety_island_get_cpu(&s->safety, i)));
         }
         device_cold_reset(DEVICE(&s->safety.gic));
+        if (s->safety_timer) {
+            device_cold_reset(s->safety_timer);
+        }
+        if (s->safety_wdt) {
+            device_cold_reset(s->safety_wdt);
+        }
         break;
     case AUTOVSOC_RESET_SCP:
         cpu_reset(CPU(autovsoc_m85_domain_cpu(&s->scp)));
         device_cold_reset(DEVICE(&s->scp.armv7m.nvic));
         device_cold_reset(DEVICE(&s->uart1));
+        if (s->scp_timer) {
+            device_cold_reset(s->scp_timer);
+        }
+        if (s->scp_wdt) {
+            device_cold_reset(s->scp_wdt);
+        }
         break;
     case AUTOVSOC_RESET_SEC:
         cpu_reset(CPU(autovsoc_m85_domain_cpu(&s->sec)));
@@ -103,6 +140,9 @@ static void autovsoc_v1_soc_reset_domain(AutoVSocV1State *s,
         device_cold_reset(DEVICE(&s->hsm));
         device_cold_reset(DEVICE(&s->trng));
         device_cold_reset(DEVICE(&s->secdebug));
+        if (s->sec_timer) {
+            device_cold_reset(s->sec_timer);
+        }
         break;
     case AUTOVSOC_RESET_SEC_ENG:
         device_cold_reset(DEVICE(&s->hsm));
@@ -233,6 +273,7 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
         sysbus_connect_irq(SYS_BUS_DEVICE(can), 0,
                            autovsoc_dsu120ae_spi_irq(&s->dsu,
                                                      AUTOVSOC_V1_AP_SPI_CANFD));
+        s->canfd = can;
 
         eth = qdev_new(TYPE_LAN9118);
         object_property_add_child(OBJECT(s), "eth0", OBJECT(eth));
@@ -245,6 +286,7 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
         sysbus_connect_irq(SYS_BUS_DEVICE(eth), 0,
                            autovsoc_dsu120ae_spi_irq(&s->dsu,
                                                      AUTOVSOC_V1_AP_SPI_ETH));
+        s->eth = eth;
     }
 
     {
@@ -260,6 +302,7 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
         sysbus_connect_irq(SYS_BUS_DEVICE(pdev), 0,
                            autovsoc_dsu120ae_spi_irq(&s->dsu,
                                                      AUTOVSOC_V1_AP_SPI_I2C));
+        s->i2c0 = pdev;
 
         pdev = qdev_new(TYPE_PL022);
         object_property_add_child(OBJECT(s), "spi0", OBJECT(pdev));
@@ -271,6 +314,7 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
         sysbus_connect_irq(SYS_BUS_DEVICE(pdev), 0,
                            autovsoc_dsu120ae_spi_irq(&s->dsu,
                                                      AUTOVSOC_V1_AP_SPI_SPI));
+        s->spi0 = pdev;
 
         pdev = qdev_new("pl061");
         object_property_add_child(OBJECT(s), "gpio0", OBJECT(pdev));
@@ -282,6 +326,7 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
         sysbus_connect_irq(SYS_BUS_DEVICE(pdev), 0,
                            autovsoc_dsu120ae_spi_irq(&s->dsu,
                                                      AUTOVSOC_V1_AP_SPI_GPIO));
+        s->gpio0 = pdev;
 
         pdev = qdev_new("sp804");
         object_property_add_child(OBJECT(s), "timer0", OBJECT(pdev));
@@ -295,6 +340,7 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
         sysbus_connect_irq(SYS_BUS_DEVICE(pdev), 0,
                            autovsoc_dsu120ae_spi_irq(&s->dsu,
                                                      AUTOVSOC_V1_AP_SPI_TIMER));
+        s->timer0 = pdev;
 
         pdev = qdev_new(TYPE_WDT_SBSA);
         object_property_add_child(OBJECT(s), "wdt0", OBJECT(pdev));
@@ -309,6 +355,86 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
         sysbus_connect_irq(SYS_BUS_DEVICE(pdev), 0,
                            autovsoc_dsu120ae_spi_irq(&s->dsu,
                                                      AUTOVSOC_V1_AP_SPI_WDT));
+        s->wdt0 = pdev;
+    }
+
+    /* Domain-local timers and watchdogs (25 MHz) */
+    {
+        DeviceState *tdev;
+
+        tdev = qdev_new("sp804");
+        object_property_add_child(OBJECT(s), "safety-timer", OBJECT(tdev));
+        qdev_prop_set_uint32(tdev, "freq0", 25000000);
+        qdev_prop_set_uint32(tdev, "freq1", 25000000);
+        if (!sysbus_realize(SYS_BUS_DEVICE(tdev), &local_err)) {
+            error_propagate(errp, local_err);
+            return;
+        }
+        sysbus_mmio_map(SYS_BUS_DEVICE(tdev), 0,
+                        AUTOVSOC_V1_SAFETY_TIMER_BASE);
+        sysbus_connect_irq(SYS_BUS_DEVICE(tdev), 0,
+                           autovsoc_safety_island_spi_irq(&s->safety,
+                                                          AUTOVSOC_V1_SAFETY_SPI_TIMER));
+        s->safety_timer = tdev;
+
+        tdev = qdev_new(TYPE_WDT_SBSA);
+        object_property_add_child(OBJECT(s), "safety-wdt", OBJECT(tdev));
+        qdev_prop_set_uint64(tdev, "clock-frequency", 25000000);
+        if (!sysbus_realize(SYS_BUS_DEVICE(tdev), &local_err)) {
+            error_propagate(errp, local_err);
+            return;
+        }
+        sysbus_mmio_map(SYS_BUS_DEVICE(tdev), 0,
+                        AUTOVSOC_V1_SAFETY_WDT_BASE);
+        sysbus_mmio_map(SYS_BUS_DEVICE(tdev), 1,
+                        AUTOVSOC_V1_SAFETY_WDT_BASE + 0x1000);
+        sysbus_connect_irq(SYS_BUS_DEVICE(tdev), 0,
+                           autovsoc_safety_island_spi_irq(&s->safety,
+                                                          AUTOVSOC_V1_SAFETY_SPI_WDT));
+        s->safety_wdt = tdev;
+
+        tdev = qdev_new("sp804");
+        object_property_add_child(OBJECT(s), "scp-timer", OBJECT(tdev));
+        qdev_prop_set_uint32(tdev, "freq0", 25000000);
+        qdev_prop_set_uint32(tdev, "freq1", 25000000);
+        if (!sysbus_realize(SYS_BUS_DEVICE(tdev), &local_err)) {
+            error_propagate(errp, local_err);
+            return;
+        }
+        sysbus_mmio_map(SYS_BUS_DEVICE(tdev), 0, AUTOVSOC_V1_SCP_TIMER_BASE);
+        sysbus_connect_irq(SYS_BUS_DEVICE(tdev), 0,
+                           autovsoc_m85_domain_irq(&s->scp,
+                                                   AUTOVSOC_V1_NVIC_SCP_TIMER));
+        s->scp_timer = tdev;
+
+        tdev = qdev_new(TYPE_WDT_SBSA);
+        object_property_add_child(OBJECT(s), "scp-wdt", OBJECT(tdev));
+        qdev_prop_set_uint64(tdev, "clock-frequency", 25000000);
+        if (!sysbus_realize(SYS_BUS_DEVICE(tdev), &local_err)) {
+            error_propagate(errp, local_err);
+            return;
+        }
+        sysbus_mmio_map(SYS_BUS_DEVICE(tdev), 0, AUTOVSOC_V1_SCP_WDT_BASE);
+        sysbus_mmio_map(SYS_BUS_DEVICE(tdev), 1,
+                        AUTOVSOC_V1_SCP_WDT_BASE + 0x1000);
+        sysbus_connect_irq(SYS_BUS_DEVICE(tdev), 0,
+                           autovsoc_m85_domain_irq(&s->scp,
+                                                   AUTOVSOC_V1_NVIC_SCP_WDT));
+        s->scp_wdt = tdev;
+
+        tdev = qdev_new("sp804");
+        object_property_add_child(OBJECT(s), "sec-timer", OBJECT(tdev));
+        qdev_prop_set_uint32(tdev, "freq0", 25000000);
+        qdev_prop_set_uint32(tdev, "freq1", 25000000);
+        if (!sysbus_realize(SYS_BUS_DEVICE(tdev), &local_err)) {
+            error_propagate(errp, local_err);
+            return;
+        }
+        sysbus_mmio_map(SYS_BUS_DEVICE(tdev), 0, AUTOVSOC_V1_SEC_TIMER_BASE);
+        sysbus_connect_irq(SYS_BUS_DEVICE(tdev), 0,
+                           autovsoc_m85_domain_irq(&s->sec,
+                                                   AUTOVSOC_V1_NVIC_SEC_TIMER));
+        s->sec_timer = tdev;
     }
 
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->otp), &local_err)) {
@@ -321,12 +447,18 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->trng), 0, AUTOVSOC_V1_TRNG_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->trng), 0,
+                       autovsoc_m85_domain_irq(&s->sec,
+                                               AUTOVSOC_V1_NVIC_SEC_TRNG));
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->secdebug), &local_err)) {
         error_propagate(errp, local_err);
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->secdebug), 0,
                     AUTOVSOC_V1_SECDEBUG_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->secdebug), 0,
+                       autovsoc_m85_domain_irq(&s->sec,
+                                               AUTOVSOC_V1_NVIC_SEC_SECDEBUG));
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->hsm), &local_err)) {
         error_propagate(errp, local_err);
         return;

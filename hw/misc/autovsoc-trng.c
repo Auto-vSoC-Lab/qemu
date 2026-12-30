@@ -62,6 +62,7 @@ static void autovsoc_trng_write(void *opaque, hwaddr offset,
 
     if (offset == 0x08) {
         s->ctrl = (uint32_t)value & 1u;
+        qemu_set_irq(s->irq, s->ctrl ? 1 : 0);
     }
 }
 
@@ -79,6 +80,7 @@ static void autovsoc_trng_reset(DeviceState *dev)
 
     s->state = s->seed;
     s->ctrl = 0;
+    qemu_set_irq(s->irq, 0);
 }
 
 static void autovsoc_trng_realize(DeviceState *dev, Error **errp)
@@ -88,6 +90,7 @@ static void autovsoc_trng_realize(DeviceState *dev, Error **errp)
     memory_region_init_io(&s->iomem, OBJECT(s), &autovsoc_trng_ops, s,
                           TYPE_AUTOVSOC_TRNG, 0x1000);
     sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->iomem);
+    sysbus_init_irq(SYS_BUS_DEVICE(dev), &s->irq);
 }
 
 static const Property autovsoc_trng_properties[] = {

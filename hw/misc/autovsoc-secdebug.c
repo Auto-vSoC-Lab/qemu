@@ -18,6 +18,11 @@
 #include "hw/misc/autovsoc-secdebug.h"
 #include "qom/object.h"
 
+static void autovsoc_secdebug_update_irq(AutoVSocSecdebugState *s)
+{
+    qemu_set_irq(s->irq, s->state >= AUTOVSOC_LIFECYCLE_LOCKED ? 1 : 0);
+}
+
 static uint64_t autovsoc_secdebug_read(void *opaque, hwaddr offset,
                                        unsigned int size)
 {
@@ -49,6 +54,7 @@ static void autovsoc_secdebug_write(void *opaque, hwaddr offset,
             s->state = (uint32_t)value;
             if (s->state >= AUTOVSOC_LIFECYCLE_LOCKED) {
                 s->debug_enable = 0;
+                autovsoc_secdebug_update_irq(s);
             }
         }
         return;
@@ -74,8 +80,9 @@ static void autovsoc_secdebug_reset(DeviceState *dev)
 {
     /*
      * Lifecycle state and secure-debug policy persist across non-system
-     * resets; nothing to clear here.
+     * resets; keep the IRQ derived from the persisted state.
      */
+    autovsoc_secdebug_update_irq(AUTOVSOC_SECDEBUG(dev));
 }
 
 static void autovsoc_secdebug_realize(DeviceState *dev, Error **errp)
@@ -85,6 +92,7 @@ static void autovsoc_secdebug_realize(DeviceState *dev, Error **errp)
     memory_region_init_io(&s->iomem, OBJECT(s), &autovsoc_secdebug_ops, s,
                           TYPE_AUTOVSOC_SECDEBUG, 0x1000);
     sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->iomem);
+    sysbus_init_irq(SYS_BUS_DEVICE(dev), &s->irq);
 }
 
 static void autovsoc_secdebug_class_init(ObjectClass *oc, const void *data)

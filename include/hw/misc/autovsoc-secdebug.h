@@ -8,6 +8,7 @@
 #define HW_MISC_AUTOVSOC_SECDEBUG_H
 
 #include "hw/core/sysbus.h"
+#include "hw/core/irq.h"
 #include "qom/object.h"
 
 #define TYPE_AUTOVSOC_SECDEBUG "autovsoc-secdebug"
@@ -22,6 +23,7 @@ struct AutoVSocSecdebugState {
     SysBusDevice parent_obj;
 
     MemoryRegion iomem;
+    qemu_irq irq;
     uint32_t state;
     uint32_t debug_enable;
 };

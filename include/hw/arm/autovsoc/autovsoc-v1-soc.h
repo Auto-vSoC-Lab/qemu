@@ -50,6 +50,18 @@ struct AutoVSocV1State {
     AutoVSocLdcState ldc;
     AutoVSocDpuState dpu;
     DeviceState *dma;
+    DeviceState *canfd;
+    DeviceState *eth;
+    DeviceState *i2c0;
+    DeviceState *spi0;
+    DeviceState *gpio0;
+    DeviceState *timer0;
+    DeviceState *wdt0;
+    DeviceState *safety_timer;
+    DeviceState *safety_wdt;
+    DeviceState *scp_timer;
+    DeviceState *scp_wdt;
+    DeviceState *sec_timer;
 };
 
 #endif /* HW_ARM_AUTOVSOC_V1_SOC_H */
