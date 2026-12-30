@@ -11,6 +11,11 @@
 #include "libqtest.h"
 #include "qobject/qdict.h"
 #include "qobject/qlist.h"
+#include "libqos/pci.h"
+#include "libqos/generic-pcihost.h"
+#include "libqos/qos-smmuv3.h"
+#include "libqos/qos-iommu-testdev.h"
+#include "hw/misc/iommu-testdev.h"
 
 #define AUTOVSOC_MACHINE_ARGS "-machine autovsoc-v1-ref -serial none"
 
@@ -1697,6 +1702,82 @@ static void test_m85_irq(void)
     qtest_quit(qts);
 }
 
+static void save_pci_dev(QPCIDevice *dev, int devfn, void *data)
+{
+    *(QPCIDevice **)data = dev;
+}
+
+static void autovsoc_pci_setup(QTestState *qts, QGenericPCIBus *gbus,
+                               QPCIDevice **dev_out, QPCIBar *bar)
+{
+    QPCIDevice *dev = NULL;
+
+    qpci_init_generic(gbus, qts, NULL, false);
+    gbus->ecam_alloc_ptr = 0x40000000ULL;
+    gbus->bus.mmio_alloc_ptr = 0x30000000ULL;
+    gbus->bus.mmio_limit = 0x30ffffffULL;
+    qpci_device_foreach(&gbus->bus, IOMMU_TESTDEV_VENDOR_ID,
+                        IOMMU_TESTDEV_DEVICE_ID, save_pci_dev, &dev);
+    g_assert(dev);
+    qpci_device_enable(dev);
+    *bar = qpci_iomap(dev, 0, NULL);
+    g_assert_false(bar->is_io);
+    *dev_out = dev;
+}
+
+static void autovsoc_smmu_run_case(QSMMUTransMode mode)
+{
+    QTestState *qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    QGenericPCIBus gbus;
+    QPCIDevice *dev = NULL;
+    QPCIBar bar;
+    QSMMUTestConfig cfg = {
+        .trans_mode = mode,
+        .sec_sid = QSMMU_SEC_SID_NONSECURE,
+        .dma_len = 4,
+        .expected_result = 0,
+    };
+
+    autovsoc_pci_setup(qts, &gbus, &dev, &bar);
+    qsmmu_set_space_offs_ns(0x80000000ULL);
+    cfg.dma_gpa = qsmmu_space_offset(QSMMU_SPACE_NONSECURE) +
+                  QSMMU_L3_PTE_VAL + (QSMMU_IOVA & 0xfff);
+    qsmmu_run_translation_case(qts, dev, bar, 0x12000000ULL, &cfg);
+    qtest_quit(qts);
+}
+
+static void test_smmu_pcie(void)
+{
+    QTestState *qts;
+    QGenericPCIBus gbus;
+    QPCIDevice *dev = NULL;
+    QPCIBar bar;
+    uint64_t eventq_base;
+
+    autovsoc_smmu_run_case(QSMMU_TM_S1_ONLY);
+    autovsoc_smmu_run_case(QSMMU_TM_S2_ONLY);
+    autovsoc_smmu_run_case(QSMMU_TM_NESTED);
+
+    /* Fault case: translation tables built for QSMMU_IOVA only */
+    qts = qtest_init(AUTOVSOC_MACHINE_ARGS);
+    autovsoc_pci_setup(qts, &gbus, &dev, &bar);
+    qsmmu_set_space_offs_ns(0x80000000ULL);
+    g_assert_cmpuint(qsmmu_build_translation(qts, QSMMU_TM_S1_ONLY,
+                                             QSMMU_SPACE_NONSECURE,
+                                             dev->devfn), ==, 0);
+    qsmmu_program_regs(qts, 0x12000000ULL, QSMMU_SPACE_NONSECURE);
+    g_assert_cmphex(qos_iommu_testdev_trigger_dma(dev, bar,
+                                                  QSMMU_IOVA + 0x2000, 0, 4,
+                                                  qsmmu_build_dma_attrs(
+                                                      QSMMU_SPACE_NONSECURE)),
+                    ==, ITD_DMA_ERR_TX_FAIL);
+    eventq_base = qsmmu_space_offset(QSMMU_SPACE_NONSECURE) +
+                  QSMMU_EVENTQ_BASE_ADDR;
+    g_assert_cmphex(qtest_readl(qts, eventq_base) & 0xff, ==, 0x10);
+    g_assert_cmphex(qtest_readl(qts, eventq_base + 4), ==, dev->devfn);
+    qtest_quit(qts);
+}
+
 static void wait_for_byte(QTestState *qts, uint64_t addr, uint8_t expected)
 {
     unsigned int i;
@@ -1823,6 +1904,7 @@ int main(int argc, char **argv)
     qtest_add_func("autovsoc-v1/video-pipeline", test_video_pipeline);
     qtest_add_func("autovsoc-v1/system-integration", test_system_integration);
     qtest_add_func("autovsoc-v1/m85-irq", test_m85_irq);
+    qtest_add_func("autovsoc-v1/smmu-pcie", test_smmu_pcie);
     /* firewall check lives in cpu-probe (APP probe reads denied sec SRAM) */
 
     return g_test_run();

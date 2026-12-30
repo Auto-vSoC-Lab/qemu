@@ -123,6 +123,11 @@ config AUTOVSOC_V1_REF
     select PL061 # GPIO
     select ARM_TIMER # SP804
     select WDT_SBSA
+    select PCI
+    select PCI_EXPRESS
+    select PCI_EXPRESS_GENERIC_BRIDGE
+    select ARM_SMMUV3
+    select IOMMU_TESTDEV
 
 config NETDUINO2
     bool

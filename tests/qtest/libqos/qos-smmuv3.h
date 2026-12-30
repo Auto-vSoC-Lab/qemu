@@ -119,6 +119,9 @@ QSMMUSpace qsmmu_sec_sid_to_space(QSMMUSecSID sec_sid);
 /* Get base offset of the specific Security space */
 uint64_t qsmmu_space_offset(QSMMUSpace sp);
 
+/* Override the Non-Secure space offset (default virt RAM base 0x40000000) */
+void qsmmu_set_space_offs_ns(uint64_t offset);
+
 uint32_t qsmmu_build_dma_attrs(QSMMUSpace space);
 
 /*

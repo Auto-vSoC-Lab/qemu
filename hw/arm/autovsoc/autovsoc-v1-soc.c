@@ -29,6 +29,9 @@
 #include "hw/misc/autovsoc-video.h"
 #include "hw/core/split-irq.h"
 #include "hw/i2c/designware_i2c.h"
+#include "hw/pci/pci.h"
+#include "hw/pci-host/gpex.h"
+#include "hw/arm/smmuv3.h"
 #include "hw/net/lan9118.h"
 #include "hw/net/xlnx-versal-canfd.h"
 #include "hw/ssi/pl022.h"
@@ -585,6 +588,66 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
     sysbus_connect_irq(SYS_BUS_DEVICE(&s->mailbox), 3,
                        autovsoc_m85_domain_irq(&s->sec,
                                                AUTOVSOC_V1_NVIC_SEC_MBOX));
+
+    /* PCIe host bridge + official SMMUv3 (P0: PCIe DMA masters) */
+    {
+        DeviceState *gpex = qdev_new(TYPE_GPEX_HOST);
+        PCIHostState *pci;
+        MemoryRegion *ecam_alias, *mmio_alias;
+        DeviceState *smmu;
+        unsigned int irq;
+
+        object_property_add_child(OBJECT(s), "gpex", OBJECT(gpex));
+        sysbus_realize_and_unref(SYS_BUS_DEVICE(gpex), &error_fatal);
+
+        ecam_alias = g_new0(MemoryRegion, 1);
+        memory_region_init_alias(ecam_alias, OBJECT(gpex),
+                                 "autovsoc-v1.pcie-ecam",
+                                 sysbus_mmio_get_region(SYS_BUS_DEVICE(gpex),
+                                                        0),
+                                 0, AUTOVSOC_V1_GPEX_ECAM_SIZE);
+        memory_region_add_subregion(sysmem, AUTOVSOC_V1_GPEX_ECAM_BASE,
+                                    ecam_alias);
+
+        mmio_alias = g_new0(MemoryRegion, 1);
+        memory_region_init_alias(mmio_alias, OBJECT(gpex),
+                                 "autovsoc-v1.pcie-mmio",
+                                 sysbus_mmio_get_region(SYS_BUS_DEVICE(gpex),
+                                                        1),
+                                 AUTOVSOC_V1_GPEX_MMIO_BASE,
+                                 AUTOVSOC_V1_GPEX_MMIO_SIZE);
+        memory_region_add_subregion(sysmem, AUTOVSOC_V1_GPEX_MMIO_BASE,
+                                    mmio_alias);
+        sysbus_mmio_map(SYS_BUS_DEVICE(gpex), 2,
+                        AUTOVSOC_V1_GPEX_PIO_BASE);
+
+        pci = PCI_HOST_BRIDGE(gpex);
+
+        smmu = qdev_new(TYPE_ARM_SMMUV3);
+        object_property_add_child(OBJECT(s), "smmu", OBJECT(smmu));
+        object_property_set_str(OBJECT(smmu), "stage", "nested",
+                                &error_fatal);
+        object_property_set_link(OBJECT(smmu), "primary-bus",
+                                 OBJECT(pci->bus), &error_abort);
+        object_property_set_link(OBJECT(smmu), "memory", OBJECT(sysmem),
+                                 &error_abort);
+        object_property_set_link(OBJECT(smmu), "secure-memory",
+                                 OBJECT(sysmem), &error_abort);
+        sysbus_realize_and_unref(SYS_BUS_DEVICE(smmu), &error_fatal);
+        sysbus_mmio_map(SYS_BUS_DEVICE(smmu), 0, AUTOVSOC_V1_SMMU_BASE);
+        for (irq = 0; irq < 4; irq++) {
+            sysbus_connect_irq(SYS_BUS_DEVICE(smmu), irq,
+                               autovsoc_dsu120ae_spi_irq(&s->dsu,
+                                                         AUTOVSOC_V1_AP_SPI_SMMU +
+                                                         irq));
+        }
+
+        /*
+         * Create the PCI endpoint after the SMMU is realized so that
+         * pci_device_iommu_address_space() returns the SMMU AddressSpace.
+         */
+        pci_create_simple(pci->bus, 0x08, "iommu-testdev");
+    }
 }
 
 static void autovsoc_v1_soc_class_init(ObjectClass *oc, const void *data)

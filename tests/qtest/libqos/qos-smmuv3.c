@@ -93,11 +93,18 @@ QSMMUSpace qsmmu_sec_sid_to_space(QSMMUSecSID sec_sid)
     }
 }
 
+static uint64_t qsmmu_space_offs_ns = QSMMU_SPACE_OFFS_NS;
+
+void qsmmu_set_space_offs_ns(uint64_t offset)
+{
+    qsmmu_space_offs_ns = offset;
+}
+
 uint64_t qsmmu_space_offset(QSMMUSpace sp)
 {
     switch (sp) {
     case QSMMU_SPACE_NONSECURE:
-        return QSMMU_SPACE_OFFS_NS;
+        return qsmmu_space_offs_ns;
     default:
         g_assert_not_reached();
     }
