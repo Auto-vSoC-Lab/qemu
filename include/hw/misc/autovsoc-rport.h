@@ -2,10 +2,11 @@
  * Auto-vSoC v1 remote-port bridge (QEMU side)
  *
  * Minimal remote-port protocol v4.x implementation used to co-simulate
- * selected SoC devices with SystemC TLM models.  Only the legacy
- * (non-extended) busaccess layout is used: QEMU advertises no
- * capabilities in HELLO, so libremote-port peers reply in the legacy
- * layout as well.
+ * selected SoC devices with SystemC TLM models.  QEMU advertises
+ * CAP_BUSACCESS_EXT_BASE and (unless requester-cap=off)
+ * CAP_BUSACCESS_EXT_REQUESTER_ID in HELLO and uses the extended
+ * 80/88-byte busaccess layout when negotiated with the peer; otherwise
+ * it falls back to the legacy layout.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */

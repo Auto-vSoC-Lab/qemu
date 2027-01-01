@@ -8,6 +8,10 @@
 #include <ctype.h>
 #include <math.h>
 #include <unistd.h>
+#ifndef _WIN32
+#include <sys/socket.h>
+#include <sys/un.h>
+#endif
 #include "qemu/bswap.h"
 #include "libqtest.h"
 #include "qobject/qdict.h"
@@ -3295,6 +3299,197 @@ static void test_qwp4_pretranslated_dma(void)
     g_unlink(sock);
 }
 
+#ifndef _WIN32
+typedef struct RportRawPeer {
+    const char *sock;
+    uint64_t guest_addr;
+} RportRawPeer;
+
+static void rp_raw_write_all(int fd, const void *buf, size_t len)
+{
+    const uint8_t *p = buf;
+    size_t done = 0;
+
+    while (done < len) {
+        ssize_t n = write(fd, p + done, len - done);
+
+        g_assert_cmpint(n, >, 0);
+        done += n;
+    }
+}
+
+static void rp_raw_read_all(int fd, void *buf, size_t len)
+{
+    uint8_t *p = buf;
+    size_t done = 0;
+
+    while (done < len) {
+        ssize_t n = read(fd, p + done, len - done);
+
+        g_assert_cmpint(n, >, 0);
+        done += n;
+    }
+}
+
+static uint8_t *rp_raw_recv_pkt(int fd, uint32_t *cmd, uint32_t *id,
+                                uint32_t *flags, uint32_t *dev,
+                                uint32_t *blen)
+{
+    uint8_t hdr[20];
+    uint8_t *body = NULL;
+
+    rp_raw_read_all(fd, hdr, sizeof hdr);
+    *cmd = ldl_be_p(hdr + 0);
+    *blen = ldl_be_p(hdr + 4);
+    *id = ldl_be_p(hdr + 8);
+    *flags = ldl_be_p(hdr + 12);
+    *dev = ldl_be_p(hdr + 16);
+    if (*blen) {
+        body = g_malloc(*blen);
+        rp_raw_read_all(fd, body, *blen);
+    }
+    return body;
+}
+
+static void rp_raw_send_pkt(int fd, uint32_t cmd, uint32_t id, uint32_t flags,
+                            uint32_t dev, const uint8_t *body, uint32_t blen)
+{
+    uint8_t hdr[20];
+
+    stl_be_p(hdr + 0, cmd);
+    stl_be_p(hdr + 4, blen);
+    stl_be_p(hdr + 8, id);
+    stl_be_p(hdr + 12, flags);
+    stl_be_p(hdr + 16, dev);
+    rp_raw_write_all(fd, hdr, sizeof hdr);
+    if (blen) {
+        rp_raw_write_all(fd, body, blen);
+    }
+}
+
+static void rp_raw_send_busaccess(int fd, uint32_t cmd, uint32_t id,
+                                  uint16_t master_id, uint64_t addr,
+                                  uint32_t len, uint32_t data)
+{
+    uint8_t body[38 + 4] = { 0 };
+    uint32_t blen = 38 + (cmd == 4 ? len : 0);
+
+    stq_be_p(body + 16, addr);
+    stl_be_p(body + 24, len);
+    stl_be_p(body + 28, 4);
+    stl_be_p(body + 32, len);
+    stw_be_p(body + 36, master_id);
+    if (cmd == 4) {
+        stl_be_p(body + 38, data);
+    }
+    rp_raw_send_pkt(fd, cmd, id, 0, 20, body, blen);
+}
+
+static void rp_raw_expect_error_resp(int fd, uint32_t cmd, uint32_t id)
+{
+    uint32_t rcmd, rid, rflags, rdev, rlen;
+    uint8_t *body = rp_raw_recv_pkt(fd, &rcmd, &rid, &rflags, &rdev, &rlen);
+    uint64_t attr;
+
+    g_assert_cmphex(rcmd, ==, cmd);
+    g_assert_cmphex(rid, ==, id);
+    g_assert_true(rflags & (1u << 1));
+    g_assert_cmpuint(rlen, >=, 38u);
+    attr = ldq_be_p(body + 8);
+    g_assert_cmphex((attr >> 8) & 0xfu, ==, 1u);
+    g_free(body);
+}
+
+static gpointer rp_raw_peer_thread(gpointer opaque)
+{
+    RportRawPeer *peer = opaque;
+    struct sockaddr_un addr = { 0 };
+    uint8_t hello[32] = { 0 };
+    uint8_t *body;
+    uint32_t cmd, id, flags, dev, len;
+    uint32_t qcmd, qid, qflags, qdev, qlen;
+    int fd;
+
+    fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    g_assert_cmpint(fd, >=, 0);
+    addr.sun_family = AF_UNIX;
+    g_strlcpy(addr.sun_path, peer->sock, sizeof addr.sun_path);
+    g_assert_cmpint(connect(fd, (struct sockaddr *)&addr, sizeof addr), ==, 0);
+
+    /* QEMU HELLO. */
+    body = rp_raw_recv_pkt(fd, &cmd, &id, &flags, &dev, &len);
+    g_assert_cmphex(cmd, ==, 1);
+    g_free(body);
+
+    /* Peer HELLO with no capabilities keeps the legacy layout. */
+    stl_be_p(hello + 0, 1);
+    stl_be_p(hello + 4, 12);
+    stw_be_p(hello + 20, 4);
+    stw_be_p(hello + 22, 3);
+    stl_be_p(hello + 24, 32);
+    rp_raw_write_all(fd, hello, sizeof hello);
+
+    /* QEMU proxy busaccess that is waiting for our reply. */
+    body = rp_raw_recv_pkt(fd, &qcmd, &qid, &qflags, &qdev, &qlen);
+    g_assert_true(qcmd == 3 || qcmd == 4);
+    g_free(body);
+
+    /* Unregistered master_id write/read to guest RAM must fail cleanly. */
+    rp_raw_send_busaccess(fd, 4, 0x777, 0x1234, peer->guest_addr, 4,
+                          0x11223344);
+    rp_raw_expect_error_resp(fd, 4, 0x777);
+    rp_raw_send_busaccess(fd, 3, 0x778, 0x1234, peer->guest_addr, 4, 0);
+    rp_raw_expect_error_resp(fd, 3, 0x778);
+
+    /* Complete QEMU's proxy transaction with OK. */
+    {
+        uint8_t resp[38] = { 0 };
+
+        rp_raw_send_pkt(fd, qcmd, qid, 1u << 1, qdev, resp, sizeof resp);
+    }
+    close(fd);
+    return NULL;
+}
+#endif
+
+static void test_rport_unknown_master_id(void)
+{
+#ifdef _WIN32
+    g_test_skip("remote-port socket test not supported on Windows");
+#else
+    char sock[160];
+    char *args;
+    QTestState *qts;
+    RportRawPeer peer;
+    GThread *thread;
+    const uint64_t guest = 0x80010000ULL;
+    const uintptr_t trng = 0x24200000ULL;
+
+    g_snprintf(sock, sizeof sock, "/tmp/autovsoc-rport-%d-unknown-mid.sock",
+               (int)getpid());
+    g_unlink(sock);
+    args = g_strdup_printf("-machine autovsoc-v1,rport-socket=%s -serial none",
+                           sock);
+    qts = qtest_init(args);
+    g_free(args);
+    g_assert_true(g_file_test(sock, G_FILE_TEST_EXISTS));
+
+    qtest_writel(qts, guest, 0xdeadbeefu);
+    g_assert_cmphex(qtest_readl(qts, guest), ==, 0xdeadbeefu);
+
+    peer.sock = sock;
+    peer.guest_addr = guest;
+    thread = g_thread_new("rport-raw-peer", rp_raw_peer_thread, &peer);
+    /* Any proxy access makes QEMU accept and service remote-port traffic. */
+    qtest_writel(qts, trng + 8, 1);
+    g_thread_join(thread);
+
+    g_assert_cmphex(qtest_readl(qts, guest), ==, 0xdeadbeefu);
+    qtest_quit(qts);
+    g_unlink(sock);
+#endif
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -3347,6 +3542,8 @@ int main(int argc, char **argv)
                    test_qwp1_capability_off_fallback);
     qtest_add_func("autovsoc-v1/qwp4-pretranslated-dma",
                    test_qwp4_pretranslated_dma);
+    qtest_add_func("autovsoc-v1/rport-unknown-master-id",
+                   test_rport_unknown_master_id);
     /* firewall check lives in cpu-probe (APP probe reads denied sec SRAM) */
 
     return g_test_run();

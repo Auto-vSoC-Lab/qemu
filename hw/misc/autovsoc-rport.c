@@ -1,9 +1,11 @@
 /*
  * Auto-vSoC v1 remote-port bridge (QEMU side)
  *
- * Minimal remote-port protocol v4.x implementation.  QEMU advertises no
- * capabilities in HELLO, so libremote-port peers use the legacy 58-byte
- * busaccess packet layout for both directions.
+ * Minimal remote-port protocol v4.x implementation.  QEMU advertises
+ * CAP_BUSACCESS_EXT_BASE and (unless requester-cap=off)
+ * CAP_BUSACCESS_EXT_REQUESTER_ID in HELLO, negotiates the peer's
+ * capabilities, and uses the extended 80/88-byte busaccess layout when
+ * negotiated, falling back to the legacy 58-byte layout otherwise.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -339,7 +341,7 @@ static void rp_handle_remote_access(AutoVSocRport *s, AutoVSocRportPkt *p)
     uint32_t data_off = 0;
     uint32_t resp = RP_RESP_BUS_GENERIC_ERR;
     bool is_write = (p->cmd == RP_CMD_WRITE);
-    AddressSpace *as = &address_space_memory;
+    AddressSpace *as = NULL;
     uint16_t master_id = 0;
     uint16_t requester_id = 0;
     uint8_t *buf = NULL;
@@ -350,17 +352,25 @@ static void rp_handle_remote_access(AutoVSocRport *s, AutoVSocRportPkt *p)
                             &requester_id, &data_off)) {
         return;
     }
-    for (i = 0; s->master_as && i < s->master_as->len; i++) {
-        AutoVSocRportMasterAs *m =
-            &g_array_index(s->master_as, AutoVSocRportMasterAs, i);
+    if (master_id == 0) {
+        /* QWP-4 pre-translated/direct route. */
+        as = &address_space_memory;
+    } else {
+        for (i = 0; s->master_as && i < s->master_as->len; i++) {
+            AutoVSocRportMasterAs *m =
+                &g_array_index(s->master_as, AutoVSocRportMasterAs, i);
 
-        if (m->master_id == master_id) {
-            as = m->as;
-            break;
+            if (m->master_id == master_id) {
+                as = m->as;
+                break;
+            }
         }
     }
 
-    if (len <= RP_MAX_TXN_SIZE && addr + len >= addr) {
+    if (!as) {
+        /* Unknown master_id must never fall back to system memory. */
+        resp = RP_RESP_BUS_GENERIC_ERR;
+    } else if (len <= RP_MAX_TXN_SIZE && addr + len >= addr) {
         buf = g_malloc0(len ? len : 1);
         resp = RP_RESP_OK;
         if (is_write) {
