@@ -3117,6 +3117,184 @@ static void test_power_sequence(void)
     qtest_quit(qts);
 }
 
+static void test_qwp1_smmu_mmio(void)
+{
+    char sock[160];
+    QTestState *qts = qtest_init_sc("qwp1", sock, sizeof sock);
+    const uintptr_t smmu = 0x22300000;
+    uint32_t st;
+    unsigned int guard = 0;
+
+    if (!qts) {
+        return;
+    }
+
+    /* Reset state: CTRL.ENABLE=0, STRABT_BASE/BYTES=0. */
+    g_assert_cmphex(qtest_readl(qts, smmu + 0x00), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, smmu + 0x08), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, smmu + 0x10), ==, 0);
+
+    /* 32-bit LOW/HIGH pair write and coherent LOW->HIGH read snapshot. */
+    qtest_writel(qts, smmu + 0x08, 0x12345000u);
+    qtest_writel(qts, smmu + 0x0c, 0x12u);
+    g_assert_cmphex(qtest_readl(qts, smmu + 0x08), ==, 0x12345000u);
+    g_assert_cmphex(qtest_readl(qts, smmu + 0x0c), ==, 0x12u);
+    /* Partial LOW write preserves HIGH. */
+    qtest_writel(qts, smmu + 0x08, 0x34567000u);
+    g_assert_cmphex(qtest_readl(qts, smmu + 0x08), ==, 0x34567000u);
+    g_assert_cmphex(qtest_readl(qts, smmu + 0x0c), ==, 0x12u);
+
+    /* Native 64-bit guest access is split LOW->HIGH with one requester. */
+    qtest_writeq(qts, smmu + 0x08, 0x0000000012345000ULL);
+    g_assert_cmphex(qtest_readq(qts, smmu + 0x08), ==, 0x12345000ULL);
+
+    qtest_writel(qts, smmu + 0x00, 1u);        /* ENABLE */
+    qtest_writel(qts, smmu + 0x10, 0x4000u);   /* 256 records */
+    g_assert_cmphex(qtest_readl(qts, smmu + 0x00), ==, 1);
+
+    /* HIGH commit without staged LOW -> INCOMPLETE_PAIR (code 8). */
+    qtest_writel(qts, smmu + 0x1c, 0);
+    st = qtest_readl(qts, smmu + 0x30);
+    g_assert_true(st & 2u);
+    g_assert_cmphex((st >> 8) & 0xfu, ==, 8u);
+
+    /* Invalid opcode -> BAD_OPCODE (code 1), no side effect. */
+    qtest_writel(qts, smmu + 0x18, 0);
+    qtest_writel(qts, smmu + 0x1c, 0);
+    st = qtest_readl(qts, smmu + 0x30);
+    g_assert_true(st & 2u);
+    g_assert_cmphex((st >> 8) & 0xfu, ==, 1u);
+
+    /* Valid CONTEXT invalidation commits on HIGH and completes (BUSY polls). */
+    qtest_writel(qts, smmu + 0x18, (0x10u << 16) | 2u);
+    qtest_writel(qts, smmu + 0x1c, 0);
+    do {
+        st = qtest_readl(qts, smmu + 0x30);
+    } while ((st & 1u) && ++guard < 8);
+    g_assert_cmphex(st & 3u, ==, 0);
+
+    /* APP domain reset propagates to the SystemC SMMU register block. */
+    qtest_writel(qts, 0x10000000, 1u);
+    g_assert_cmphex(qtest_readl(qts, smmu + 0x00), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, smmu + 0x08), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, smmu + 0x10), ==, 0);
+
+    /* 8/16-bit and unaligned guest accesses return an explicit error. */
+    qtest_writeb_attrs_assert_failure(qts, smmu + 0x00, 1, "secure");
+    qtest_readb_attrs_assert_failure(qts, smmu + 0x00, "secure");
+    /* Legacy dev 1-6 ABI remains unchanged. */
+    g_assert_cmphex(qtest_readl(qts, 0x24000000), ==, 0x00010000);
+
+    qtest_quit(qts);
+    g_unlink(sock);
+}
+
+static void test_qwp1_capability_off_fallback(void)
+{
+    const char *bin = sc_cosim_bin();
+    char sock[160];
+    char *args;
+    QTestState *qts;
+    const uintptr_t smmu = 0x22300000;
+
+    if (!bin) {
+        g_test_skip("SystemC co-sim binary not built");
+        return;
+    }
+    g_snprintf(sock, sizeof sock, "/tmp/autovsoc-rport-%d-qwp1off.sock",
+               (int)getpid());
+    g_unlink(sock);
+    args = g_strdup_printf(
+        "-machine autovsoc-v1,rport-socket=%s -serial none "
+        "-global autovsoc-rport.requester-cap=off", sock);
+    qts = qtest_init(args);
+    g_free(args);
+    g_assert_true(g_file_test(sock, G_FILE_TEST_EXISTS));
+    g_assert_true(spawn_sc_cosim(bin, sock));
+
+    /* requesters collapse to 0 in legacy layout but 32/64-bit MMIO works. */
+    qtest_writeq(qts, smmu + 0x08, 0x12345000ULL);
+    g_assert_cmphex(qtest_readq(qts, smmu + 0x08), ==, 0x12345000ULL);
+    qtest_writel(qts, smmu + 0x00, 1u);
+    g_assert_cmphex(qtest_readl(qts, smmu + 0x00), ==, 1);
+    g_assert_cmphex(qtest_readl(qts, 0x24000000), ==, 0x00010000);
+
+    qtest_quit(qts);
+    g_unlink(sock);
+}
+
+static void test_qwp4_pretranslated_dma(void)
+{
+    char sock[160];
+    QTestState *qts = qtest_init_sc("qwp4", sock, sizeof sock);
+    const uint64_t dram = 0x80000000ULL;
+    const uint64_t strtab = dram + 0x4000;
+    const uint64_t src = dram + 0x20000;
+    const uint64_t dst = dram + 0x21000;
+    const uintptr_t smmu = 0x22300000;
+    const uintptr_t isp = 0x22100000;
+    const uintptr_t fabric = 0x20850000;
+    uint32_t st;
+    unsigned guard = 0;
+
+    if (!qts) {
+        return;
+    }
+
+    /* Deny all QEMU DMA-fabric masters; a SystemC-fabric master using the
+     * pre-translated/direct route (master_id=0 -> address_space_memory)
+     * must bypass this QEMU fabric entirely and leave FAULT_STATUS=0. */
+    for (uint32_t m = 0; m < 5; m++) {
+        qtest_writel(qts, fabric + 0x00, m);
+        qtest_writel(qts, fabric + 0x04, 0x00000000u);
+        qtest_writel(qts, fabric + 0x08, 0xffffffffu);
+        qtest_writel(qts, fabric + 0x0c, 1);
+    }
+    g_assert_cmphex(qtest_readl(qts, fabric + 0x14), ==, 0x1f);
+    g_assert_cmphex(qtest_readl(qts, fabric + 0x18), ==, 0);
+
+    /* Bypass context for stream 0x10 (ISP) in guest RAM. */
+    qtest_writeq(qts, strtab + 0x10ULL * 64ULL, 0xf3ULL);
+
+    /* SystemC SMMU guest MMIO programming sequence. */
+    qtest_writel(qts, smmu + 0x00, 1);
+    qtest_writeq(qts, smmu + 0x08, strtab);
+    qtest_writel(qts, smmu + 0x10, 0x4000);
+    qtest_writel(qts, smmu + 0x18, 1); /* ALL invalidation, stream 0 */
+    qtest_writel(qts, smmu + 0x1c, 0);
+    do {
+        st = qtest_readl(qts, smmu + 0x30);
+    } while ((st & 1u) && ++guard < 8);
+    g_assert_cmphex(st & 3u, ==, 0);
+
+    /* Pre-translated/direct SystemC DMA to QEMU guest RAM. */
+    mem_write_bytes(qts, src, (const uint8_t[]){ 10, 20, 30 }, 3);
+    qtest_writel(qts, dst, 0xdeadbeefu);
+    qtest_writel(qts, isp + 0x00, (uint32_t)src);
+    qtest_writel(qts, isp + 0x04, (uint32_t)dst);
+    qtest_writel(qts, isp + 0x08, 1);
+    qtest_writel(qts, isp + 0x0c, 1);
+    qtest_writel(qts, isp + 0x10, 3);
+    qtest_writel(qts, isp + 0x14, 4);
+    qtest_writel(qts, isp + 0x18, 0);
+    qtest_writel(qts, isp + 0x1c, 1);
+    qtest_writel(qts, isp + 0x20, 1);
+    qtest_writel(qts, isp + 0x24, 1);
+    g_assert_true(qtest_readl(qts, isp + 0x28) & 1u);
+    g_assert_cmphex(qtest_readl(qts, dst), ==, 0xff0a141eu);
+    g_assert_cmphex(qtest_readl(qts, fabric + 0x18), ==, 0);
+    qtest_writel(qts, isp + 0x34, 3);
+
+    /* Error path: unmapped physical target, no QEMU fabric fault/abort. */
+    qtest_writel(qts, isp + 0x04, 0x70000000u);
+    qtest_writel(qts, isp + 0x24, 1);
+    g_assert_true(qtest_readl(qts, isp + 0x28) & 2u);
+    g_assert_cmphex(qtest_readl(qts, fabric + 0x18), ==, 0);
+
+    qtest_quit(qts);
+    g_unlink(sock);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -3164,6 +3342,11 @@ int main(int argc, char **argv)
     qtest_add_func("autovsoc-v1/video-systemc-pipeline",
                    test_video_systemc_pipeline);
     qtest_add_func("autovsoc-v1/all-systemc", test_all_systemc);
+    qtest_add_func("autovsoc-v1/qwp1-smmu-mmio", test_qwp1_smmu_mmio);
+    qtest_add_func("autovsoc-v1/qwp1-cap-off-fallback",
+                   test_qwp1_capability_off_fallback);
+    qtest_add_func("autovsoc-v1/qwp4-pretranslated-dma",
+                   test_qwp4_pretranslated_dma);
     /* firewall check lives in cpu-probe (APP probe reads denied sec SRAM) */
 
     return g_test_run();

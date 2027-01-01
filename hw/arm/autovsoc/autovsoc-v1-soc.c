@@ -103,6 +103,7 @@ static void autovsoc_v1_soc_reset_domain(AutoVSocV1State *s,
         device_cold_reset(DEVICE(&s->csi));
         autovsoc_rport_ctrl(&s->rport, AUTOVSOC_RPORT_DEV_ISP);
         autovsoc_rport_ctrl(&s->rport, AUTOVSOC_RPORT_DEV_LDC);
+        autovsoc_rport_ctrl(&s->rport, AUTOVSOC_RPORT_DEV_SMMU);
         device_cold_reset(DEVICE(&s->dpu));
         break;
     case AUTOVSOC_RESET_SAFETY:
@@ -580,7 +581,11 @@ static void autovsoc_v1_soc_realize(DeviceState *dev, Error **errp)
     if (!autovsoc_v1_add_proxy(s, "isp-proxy", AUTOVSOC_RPORT_DEV_ISP,
                                AUTOVSOC_V1_ISP_BASE, 0x1000, errp) ||
         !autovsoc_v1_add_proxy(s, "ldc-proxy", AUTOVSOC_RPORT_DEV_LDC,
-                               AUTOVSOC_V1_LDC_BASE, 0x1000, errp)) {
+                               AUTOVSOC_V1_LDC_BASE, 0x1000, errp) ||
+        !autovsoc_v1_add_proxy(s, "sc-smmu-proxy",
+                               AUTOVSOC_RPORT_DEV_SMMU,
+                               AUTOVSOC_V1_SMMU_SC_BASE,
+                               AUTOVSOC_V1_SMMU_SC_SIZE, errp)) {
         return;
     }
     autovsoc_rport_add_irq(&s->rport, AUTOVSOC_RPORT_WIRES_DEV,

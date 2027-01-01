@@ -45,6 +45,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(AutoVSocRportProxy, AUTOVSOC_RPORT_PROXY)
 #define AUTOVSOC_RPORT_DEV_BOOTCTRL   4
 #define AUTOVSOC_RPORT_DEV_ISP        5
 #define AUTOVSOC_RPORT_DEV_LDC        6
+/* Generic manifest-driven SystemC SMMU guest MMIO proxy group (QWP-1). */
+#define AUTOVSOC_RPORT_DEV_SMMU       100
 /* Device id used by the SystemC side for guest-memory accesses. */
 #define AUTOVSOC_RPORT_DEV_MEM        20
 /* Device id used by QEMU to request SystemC module resets. */
@@ -80,6 +82,10 @@ struct AutoVSocRport {
     uint32_t next_id;
     int64_t clk_base;
 
+    bool requester_cap;
+    bool peer_ext_base;
+    bool peer_requester;
+
     struct AutoVSocRportPending pending[16];
     int pending_depth;
 
@@ -104,5 +110,8 @@ void autovsoc_rport_set_master_as(AutoVSocRport *s, uint16_t master_id,
 void autovsoc_rport_ctrl(AutoVSocRport *s, uint32_t module_dev);
 bool autovsoc_rport_txn(AutoVSocRport *s, uint32_t dev, uint64_t addr,
                         uint8_t *buf, uint32_t len, bool is_write);
+bool autovsoc_rport_txn_req(AutoVSocRport *s, uint32_t dev, uint64_t addr,
+                            uint8_t *buf, uint32_t len, bool is_write,
+                            uint16_t requester_id);
 
 #endif /* HW_MISC_AUTOVSOC_RPORT_H */
