@@ -42,6 +42,19 @@ void autovsoc_cpu_reset(void *opaque)
     cpu_reset(CPU(opaque));
 }
 
+static void autovsoc_async_cpu_reset(CPUState *cpu, run_on_cpu_data data)
+{
+    (void)data;
+    cpu_reset(cpu);
+}
+
+static void autovsoc_request_cpu_reset(CPUState *cpu)
+{
+    /* Guest sysctrl resets run in an MMIO handler; reset the target CPU
+       from its own vCPU thread instead of mutating TCG state concurrently. */
+    async_run_on_cpu(cpu, autovsoc_async_cpu_reset, RUN_ON_CPU_NULL);
+}
+
 static void autovsoc_v1_soc_init(Object *obj)
 {
     AutoVSocV1State *s = AUTOVSOC_V1_SOC(obj);
@@ -72,7 +85,8 @@ static void autovsoc_v1_soc_reset_domain(AutoVSocV1State *s,
     switch (domain) {
     case AUTOVSOC_RESET_APP:
         for (i = 0; i < AUTOVSOC_V1_NUM_AP_CPUS; i++) {
-            cpu_reset(CPU(autovsoc_dsu120ae_get_cpu(&s->dsu, i)));
+            autovsoc_request_cpu_reset(
+                CPU(autovsoc_dsu120ae_get_cpu(&s->dsu, i)));
         }
         device_cold_reset(DEVICE(&s->dsu.gic));
         device_cold_reset(DEVICE(&s->uart0));
@@ -108,7 +122,8 @@ static void autovsoc_v1_soc_reset_domain(AutoVSocV1State *s,
         break;
     case AUTOVSOC_RESET_SAFETY:
         for (i = 0; i < AUTOVSOC_V1_NUM_R52_CPUS; i++) {
-            cpu_reset(CPU(autovsoc_safety_island_get_cpu(&s->safety, i)));
+            autovsoc_request_cpu_reset(
+                CPU(autovsoc_safety_island_get_cpu(&s->safety, i)));
         }
         device_cold_reset(DEVICE(&s->safety.gic));
         if (s->safety_timer) {
@@ -119,7 +134,8 @@ static void autovsoc_v1_soc_reset_domain(AutoVSocV1State *s,
         }
         break;
     case AUTOVSOC_RESET_SCP:
-        cpu_reset(CPU(autovsoc_m85_domain_cpu(&s->scp)));
+        autovsoc_request_cpu_reset(
+            CPU(autovsoc_m85_domain_cpu(&s->scp)));
         device_cold_reset(DEVICE(&s->scp.armv7m.nvic));
         device_cold_reset(DEVICE(&s->uart1));
         if (s->scp_timer) {
@@ -130,7 +146,8 @@ static void autovsoc_v1_soc_reset_domain(AutoVSocV1State *s,
         }
         break;
     case AUTOVSOC_RESET_SEC:
-        cpu_reset(CPU(autovsoc_m85_domain_cpu(&s->sec)));
+        autovsoc_request_cpu_reset(
+            CPU(autovsoc_m85_domain_cpu(&s->sec)));
         device_cold_reset(DEVICE(&s->sec.armv7m.nvic));
         autovsoc_rport_ctrl(&s->rport, AUTOVSOC_RPORT_DEV_HSM);
         autovsoc_rport_ctrl(&s->rport, AUTOVSOC_RPORT_DEV_TRNG);
