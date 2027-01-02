@@ -3303,6 +3303,7 @@ static void test_qwp4_pretranslated_dma(void)
 typedef struct RportRawPeer {
     const char *sock;
     uint64_t guest_addr;
+    uint64_t mmio_addr;
 } RportRawPeer;
 
 static void rp_raw_write_all(int fd, const void *buf, size_t len)
@@ -3441,6 +3442,13 @@ static gpointer rp_raw_peer_thread(gpointer opaque)
     rp_raw_send_busaccess(fd, 3, 0x778, 0x1234, peer->guest_addr, 4, 0);
     rp_raw_expect_error_resp(fd, 3, 0x778);
 
+    /* Unregistered master_id MMIO write must also fail with no side effect. */
+    rp_raw_send_busaccess(fd, 4, 0x779, 0x1234, peer->mmio_addr, 4,
+                          0x12345678);
+    rp_raw_expect_error_resp(fd, 4, 0x779);
+    rp_raw_send_busaccess(fd, 3, 0x77a, 0x1234, peer->mmio_addr, 4, 0);
+    rp_raw_expect_error_resp(fd, 3, 0x77a);
+
     /* Complete QEMU's proxy transaction with OK. */
     {
         uint8_t resp[38] = { 0 };
@@ -3463,6 +3471,7 @@ static void test_rport_unknown_master_id(void)
     RportRawPeer peer;
     GThread *thread;
     const uint64_t guest = 0x80010000ULL;
+    const uint64_t mmio = 0x20000024ULL; /* UART0 IBRD */
     const uintptr_t trng = 0x24200000ULL;
 
     g_snprintf(sock, sizeof sock, "/tmp/autovsoc-rport-%d-unknown-mid.sock",
@@ -3476,15 +3485,18 @@ static void test_rport_unknown_master_id(void)
 
     qtest_writel(qts, guest, 0xdeadbeefu);
     g_assert_cmphex(qtest_readl(qts, guest), ==, 0xdeadbeefu);
+    g_assert_cmphex(qtest_readl(qts, mmio), ==, 0u);
 
     peer.sock = sock;
     peer.guest_addr = guest;
+    peer.mmio_addr = mmio;
     thread = g_thread_new("rport-raw-peer", rp_raw_peer_thread, &peer);
     /* Any proxy access makes QEMU accept and service remote-port traffic. */
     qtest_writel(qts, trng + 8, 1);
     g_thread_join(thread);
 
     g_assert_cmphex(qtest_readl(qts, guest), ==, 0xdeadbeefu);
+    g_assert_cmphex(qtest_readl(qts, mmio), ==, 0u);
     qtest_quit(qts);
     g_unlink(sock);
 #endif
